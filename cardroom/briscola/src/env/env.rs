@@ -71,6 +71,12 @@ pub struct BriscolaEnv {
     pub result: BriscolaResult,
 }
 
+impl Default for BriscolaEnv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BriscolaEnv {
     pub fn new() -> Self {
         let n_players = 2;
@@ -171,7 +177,7 @@ impl BriscolaEnv {
 
         let winning_player_id = self.turn_order[winning_idx];
         self.players[winning_player_id].points += played_points;
-        self.players[winning_player_id].taken_cards.extend(self.cards_on_table.drain(..));
+        self.players[winning_player_id].taken_cards.append(&mut self.cards_on_table);
         self.set_turn_order(winning_player_id);
         self.current_player_id = winning_player_id;
     }
@@ -196,7 +202,7 @@ impl BriscolaEnv {
                 self.result = result;
                 self.done = true;
             }
-            else if self.dealer.deck.len() > 0 {
+            else if !self.dealer.deck.is_empty() {
                 for id in &self.turn_order {
                     self.players[*id].hand.push(self.dealer.deal());
                 }
@@ -261,7 +267,7 @@ impl BriscolaEnv {
     pub fn render(&self) {
         // text rendering of the game
         // pre-game text
-        if self.turn_counter == 1 && self.cards_on_table.len() == 0 {
+        if self.turn_counter == 1 && self.cards_on_table.is_empty() {
             println!("==================");
             println!("Starting new game");
             println!("==================");
@@ -323,30 +329,30 @@ mod tests {
         for _i in 0..100 {
             let env = play_game();
 
-            assert!(env.done == true);
+            assert!(env.done);
             assert!(env.players.iter().map(|p| p.points).sum::<i32>() == 120);
             assert!(env.turn_history.len() == 40);
             assert!(env.played_cards_history.len() == 40);
-            assert!(vec![BriscolaResult::P0Win, BriscolaResult::Draw, BriscolaResult::P1Win].contains(&env.result));
+            assert!([BriscolaResult::P0Win, BriscolaResult::Draw, BriscolaResult::P1Win].contains(&env.result));
         }
     }
 
     #[test]
     fn test_reset() {
         let mut env = BriscolaEnv::new();
-        assert!(env.done == false);
+        assert!(!env.done);
         assert!(env.players.iter().map(|p| p.points).sum::<i32>() == 0);
         assert!(env.turn_counter == 1);
-        assert!(env.turn_history.len() == 0);
-        assert!(env.played_cards_history.len() == 0);
+        assert!(env.turn_history.is_empty());
+        assert!(env.played_cards_history.is_empty());
     
         env = play_game();
         env.reset();
-        assert!(env.done == false);
+        assert!(!env.done);
         assert!(env.players.iter().map(|p| p.points).sum::<i32>() == 0);
         assert!(env.turn_counter == 1);
-        assert!(env.turn_history.len() == 0);
-        assert!(env.played_cards_history.len() == 0);
+        assert!(env.turn_history.is_empty());
+        assert!(env.played_cards_history.is_empty());
     }
 
     #[rstest]
@@ -492,7 +498,7 @@ mod tests {
             while !clone.done { clone.step(BriscolaAction::Card0); }
 
             assert_eq!(clone.players.iter().map(|p| p.points).sum::<i32>(), 120);
-            assert!(vec![BriscolaResult::P0Win, BriscolaResult::Draw, BriscolaResult::P1Win]
+            assert!([BriscolaResult::P0Win, BriscolaResult::Draw, BriscolaResult::P1Win]
                 .contains(&clone.result));
         }
     }

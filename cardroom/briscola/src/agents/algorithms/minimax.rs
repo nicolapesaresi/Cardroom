@@ -17,7 +17,6 @@ use crate::env::utils::env_from_obs;
 /// # Panics
 /// Panics if called before the deck is empty (`obs.cards_in_deck != 0`), where the
 /// state is not fully observable and minimax would be searching a guessed state.
-
 pub fn minimax(obs: BriscolaObs) -> BriscolaAction {
     assert_eq!(
         obs.cards_in_deck, 0,
@@ -85,7 +84,7 @@ mod tests {
         for _ in 0..100 {
             let mut env = BriscolaEnv::new();
             // Play until the deck is empty (last three rounds).
-            while env.dealer.deck.len() > 0 {
+            while !env.dealer.deck.is_empty() {
                 env.step(BriscolaAction::Card0);
             }
 
@@ -111,7 +110,7 @@ mod tests {
     fn test_minimax_is_optimal_vs_worst_case() {
         for _ in 0..50 {
             let mut env = BriscolaEnv::new();
-            while env.dealer.deck.len() > 0 {
+            while !env.dealer.deck.is_empty() {
                 env.step(BriscolaAction::Card0);
             }
 

@@ -13,7 +13,7 @@ pub struct BotAgent {
 
 impl Default for BotAgent {
     fn default() -> Self {
-        Self { name: format!("Bot") }
+        Self { name: "Bot".to_string() }
     }
 }
 impl BotAgent {
@@ -46,11 +46,11 @@ impl BotAgent {
         }
         // scenario 3: card on table is briscola
         if card.points == 0 {
-            return (0, card.rank);
+            (0, card.rank)
         } else if card.rank > card_on_table.rank {
-            return (1, card.rank);
+            (1, card.rank)
         } else {
-            return (2, card.rank);
+            (2, card.rank)
         }
     }
 

@@ -20,8 +20,8 @@ fn main() {
     // let bot = BotAgent::default();
     // let random = RandomAgent::default();
     // let mcts = MCTSAgent::default();
-    let mcts100 = MCTSAgent::new(format!("mcts100"), 100);
-    let mcts1k = MCTSAgent::new(format!("mcts1k"), 1000);
+    let mcts100 = MCTSAgent::new("mcts100".to_string(), 100);
+    let mcts1k = MCTSAgent::new("mcts1k".to_string(), 1000);
 
     let agents: Vec<Box<dyn briscola::agents::generic::BriscolaAgent>> = vec![
         Box::new(mcts100), // P0

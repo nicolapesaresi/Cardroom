@@ -46,4 +46,15 @@ cd cardroom/briscola
 cargo build                            # compile in debug mode
 cargo run                              # compile and run main.rs
 cargo run --example play_n_games -- bot random 100   # run N games between two agents
+cargo run --release --example benchmark -- bot mcts 100         # paired-deal benchmark (summary)
+cargo run --release --example benchmark -- bot mcts 100 --csv   # same, per-trick CSV on stdout
+```
+Available agents: `human`, `bot`, `random`, `mcts`. To use agents with custom parameters (e.g. MCTS simulations), edit and run the `play_n_games_custom` / `benchmark_custom` examples.
+
+### Analysis
+
+Benchmark results can be analysed in the notebook under `cardroom-python/briscola/notebooks/`, which runs the Rust benchmark and loads its CSV output. The Python environment is managed with [uv](https://docs.astral.sh/uv/):
+```bash
+cd cardroom-python
+uv sync --group notebook
 ```

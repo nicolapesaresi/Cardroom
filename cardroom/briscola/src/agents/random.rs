@@ -11,13 +11,13 @@ pub struct RandomAgent {
 
 impl Default for RandomAgent {
     fn default() -> Self {
-        Self{name: format!("Random")}
+        Self{name: "Random".to_string()}
     }
 }
 
 impl RandomAgent {
     pub fn new(name: String) -> Self {
-        Self { name: name }
+        Self { name }
     }
 }
 

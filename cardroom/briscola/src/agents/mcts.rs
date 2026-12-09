@@ -14,7 +14,7 @@ pub struct MCTSAgent {
 
 impl Default for MCTSAgent {
     fn default() -> Self {
-        Self{name: format!("MCTS"), simulations: 500}
+        Self{name: "MCTS".to_string(), simulations: 500}
     }
 }
 
@@ -63,11 +63,12 @@ impl MCTSNode {
     }
 
     pub fn avg_value(&self, action:BriscolaAction) -> f32 {
-        if self.visits == 0 { return f32::NEG_INFINITY; }
-        self.children_value[&action] / self.children_visits[&action] as f32
+        let visits = self.children_visits[&action];
+        if visits == 0 { return f32::NEG_INFINITY; }
+        self.children_value[&action] / visits as f32
     }
 
-    pub fn update_stats(&mut self, action:BriscolaAction, value: f32) -> () {
+    pub fn update_stats(&mut self, action:BriscolaAction, value: f32) {
         self.visits += 1;
         self.tot_value += value;
         *self.children_visits.get_mut(&action).unwrap() += 1;

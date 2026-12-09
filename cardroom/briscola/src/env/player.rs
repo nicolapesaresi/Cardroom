@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn test_player() {
-        let mut player = BriscolaPlayer::new(format!("Player"));
+        let mut player = BriscolaPlayer::new("Player".to_string());
 
         assert_eq!(player.name, "Player");
         assert_eq!(player.hand, vec![]);
@@ -88,7 +88,7 @@ mod tests {
         #[test]
     fn test_reset() {
         let mut player = BriscolaPlayer {
-            name: format!("Player"),
+            name: "Player".to_string(),
             points: 45,
             hand: vec![BriscolaCard::new(BriscolaFace::Ace, BriscolaSuit::Coppe)],
             taken_cards: vec![BriscolaCard::new(BriscolaFace::Ace, BriscolaSuit::Coppe)],
@@ -106,7 +106,7 @@ mod tests {
     #[case(BriscolaAction::Card2, BriscolaCard::new(BriscolaFace::Two, BriscolaSuit::Spade))]
     fn test_play_card(#[case] action: BriscolaAction, #[case] expected: BriscolaCard) {
         let mut player = BriscolaPlayer {
-            name: format!("Player"),
+            name: "Player".to_string(),
             points: 0,
             hand: vec![BriscolaCard::new(BriscolaFace::Ace, BriscolaSuit::Ori), BriscolaCard::new(BriscolaFace::Five, BriscolaSuit::Coppe), BriscolaCard::new(BriscolaFace::Two, BriscolaSuit::Spade)],
             taken_cards: vec![],
@@ -122,7 +122,7 @@ mod tests {
     #[case(2, vec![BriscolaAction::Card0, BriscolaAction::Card1])]
     #[case(3, vec![BriscolaAction::Card0, BriscolaAction::Card1, BriscolaAction::Card2])]
     fn test_legal_actions(#[case] n_cards: usize, #[case] expected: Vec<BriscolaAction>) {
-        let mut player = BriscolaPlayer::new(format!("Player"));
+        let mut player = BriscolaPlayer::new("Player".to_string());
 
         for _i in 0..n_cards {
             player.hand.push(BriscolaCard::new(BriscolaFace::Ace, BriscolaSuit::Ori));

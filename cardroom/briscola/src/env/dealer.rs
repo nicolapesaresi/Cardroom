@@ -8,6 +8,12 @@ pub struct BriscolaDealer {
     pub briscola: BriscolaSuit,
 }
 
+impl Default for BriscolaDealer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BriscolaDealer {
     pub fn new() -> Self {
         // instantiate a new ordered deck
@@ -82,7 +88,7 @@ mod tests {
         let mut dealer = BriscolaDealer::new();
 
         for _i in 0..40 {
-            let last_card = dealer.deck.last().unwrap().clone();
+            let last_card = *dealer.deck.last().unwrap();
             let dealt_card = dealer.deal();
             assert_eq!(last_card, dealt_card);
         }

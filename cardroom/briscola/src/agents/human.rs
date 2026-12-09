@@ -11,13 +11,13 @@ pub struct HumanAgent {
 }
 impl Default for HumanAgent {
     fn default() -> Self {
-        Self { name: format!("Human") }
+        Self { name: "Human".to_string() }
     }
 }
 
 impl HumanAgent {
     pub fn new(name: String) -> Self {
-        Self { name: name }
+        Self { name }
     }
 }
 

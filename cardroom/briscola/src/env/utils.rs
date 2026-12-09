@@ -65,7 +65,7 @@ pub fn env_from_obs(obs: &BriscolaObs) -> BriscolaEnv {
                 - obs.cards_in_deck;
 
             let opponent_hand: Vec<BriscolaCard> = unknown.drain(..opponent_hand_size).collect();
-            let mut deck = vec![spy.clone()];
+            let mut deck = vec![*spy];
             deck.extend(unknown);
             (opponent_hand, deck)
         }
@@ -83,8 +83,8 @@ pub fn env_from_obs(obs: &BriscolaObs) -> BriscolaEnv {
     let opponent_id = 1 - current_player_id;
 
     let mut players = vec![
-        BriscolaPlayer { name: format!("Player_0"), points: obs.points[0], hand: vec![], taken_cards: vec![] },
-        BriscolaPlayer { name: format!("Player_1"), points: obs.points[1], hand: vec![], taken_cards: vec![] },
+        BriscolaPlayer { name: "Player_0".to_string(), points: obs.points[0], hand: vec![], taken_cards: vec![] },
+        BriscolaPlayer { name: "Player_1".to_string(), points: obs.points[1], hand: vec![], taken_cards: vec![] },
     ];
     players[current_player_id] = BriscolaPlayer {
         name: obs.player.name.clone(),
@@ -263,7 +263,7 @@ mod tests {
             }
 
             assert_eq!(clone.players.iter().map(|p| p.points).sum::<i32>(), 120);
-            assert!(vec![BriscolaResult::P0Win, BriscolaResult::Draw, BriscolaResult::P1Win]
+            assert!([BriscolaResult::P0Win, BriscolaResult::Draw, BriscolaResult::P1Win]
                 .contains(&clone.result));
         }
     }
