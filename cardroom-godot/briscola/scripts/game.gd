@@ -49,10 +49,10 @@ func _ready() -> void:
 	
 	env = BriscolaEnvNode.new()
 	add_child(env)
-	env.init_with_names(PackedStringArray([GameConfig.p0_agent, GameConfig.p1_agent]))
+	env.init_with_names(PackedStringArray([GameConfig.agent_label(0), GameConfig.agent_label(1)]))
 
-	agents[0] = _make_agent_node(GameConfig.p0_agent)
-	agents[1] = _make_agent_node(GameConfig.p1_agent)
+	agents[0] = _make_agent_node(GameConfig.p0_agent, 0)
+	agents[1] = _make_agent_node(GameConfig.p1_agent, 1)
 	for a in agents:
 		if a != null:
 			add_child(a)
@@ -73,7 +73,7 @@ func _ready() -> void:
 	await _show_result()
 
 
-func _make_agent_node(agent_name: String) -> Node:
+func _make_agent_node(agent_name: String, player: int) -> Node:
 	match agent_name:
 		GameConfig.RANDOM:
 			return RandomAgentNode.new()
@@ -82,7 +82,10 @@ func _make_agent_node(agent_name: String) -> Node:
 		GameConfig.MCTS:
 			return MCTSAgentNode.new()
 		GameConfig.ISMCTS:
-			return ISMCTSAgentNode.new()
+			var s: Dictionary = GameConfig.ismcts_settings[player]
+			var node := ISMCTSAgentNode.new()
+			node.configure(s.use_time, s.time_ms, s.iterations, s.bot_rollout, s.exploration, s.threads)
+			return node
 		_:
 			return null
 

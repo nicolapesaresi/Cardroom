@@ -2,7 +2,7 @@ use godot::prelude::*;
 use briscola::agents::random::RandomAgent;
 use briscola::agents::bot::BotAgent;
 use briscola::agents::mcts::MCTSAgent;
-use briscola::agents::ismcts::ISMCTSAgent;
+use briscola::agents::ismcts::{ISMCTSAgent, Rollout};
 use briscola::agents::algorithms::budget::Budget;
 use std::time::Duration;
 use briscola::agents::generic::BriscolaAgent;
@@ -74,7 +74,7 @@ impl MCTSAgentNode {
     }
 }
 
-/// ISMCTS with a 1 s thinking budget per move (the search runs on the main thread).
+/// ISMCTS, 1 s per move unless `configure` is called (the search runs on the main thread).
 #[derive(GodotClass)]
 #[class(base=Node)]
 pub struct ISMCTSAgentNode {
@@ -92,6 +92,23 @@ impl INode for ISMCTSAgentNode {
 
 #[godot_api]
 impl ISMCTSAgentNode {
+    /// Rebuilds the agent. With `use_time` each move gets `time_ms` milliseconds,
+    /// otherwise `iterations` iterations. `bot_rollout` picks Bot-rule playouts
+    /// over random ones.
+    #[func]
+    fn configure(&mut self, use_time: bool, time_ms: i64, iterations: i64, bot_rollout: bool, exploration: f64, threads: i64) {
+        let budget = if use_time {
+            Budget::Time(Duration::from_millis(time_ms.max(1) as u64))
+        } else {
+            Budget::Iterations(iterations.max(1) as usize)
+        };
+        let rollout = if bot_rollout { Rollout::Bot } else { Rollout::Random };
+        self.inner = ISMCTSAgent::new("ISMCTS".to_string(), budget)
+            .with_rollout(rollout)
+            .with_exploration(exploration)
+            .with_threads(threads.max(1) as usize);
+    }
+
     #[func]
     fn select_action(&self, env: Gd<BriscolaEnvNode>) -> i32 {
         self.inner.select_action(env.bind().inner.get_obs()).idx() as i32
