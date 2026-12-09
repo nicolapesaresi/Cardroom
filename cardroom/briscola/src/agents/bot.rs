@@ -1,6 +1,6 @@
 use super::generic::BriscolaAgent;
 use crate::env::cards::{BriscolaCard, BriscolaSuit};
-use crate::env::env::BriscolaObs;
+use crate::env::env::{BriscolaEnv, BriscolaObs};
 use crate::env::player::BriscolaAction;
 use crate::env::utils::env_from_obs;
 use crate::agents::algorithms::minimax::minimax;
@@ -55,7 +55,12 @@ impl BotAgent {
     }
 
     fn bot_select_action(&self, obs: BriscolaObs) -> BriscolaAction {
-        let env = env_from_obs(&obs);
+        Self::rule_action(&env_from_obs(&obs))
+    }
+
+    /// The rule-based move for the player to act (never minimax), read from a
+    /// full state. Only that player's hand, the table and the trump are used.
+    pub fn rule_action(env: &BriscolaEnv) -> BriscolaAction {
         let legal_actions = env.get_legal_actions();
         let hand = &env.players[env.current_player_id].hand;
         let briscola_suit = env.dealer.briscola;

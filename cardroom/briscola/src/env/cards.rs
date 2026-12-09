@@ -138,6 +138,8 @@ impl BriscolaCard {
     }
 
     pub fn name(&self) -> String { format!("{} of {}", self.face.name(), self.suit.name()) }
+    /// Unique card identity in 0..40 (independent of trump and hand position).
+    pub fn id(&self) -> u8 { self.suit.id() * 10 + self.face.id() }
     pub fn points(&self) -> i32 { self.points }
     pub fn rank(&self) -> i32 { self.rank }
     pub fn is_briscola(&self) -> bool { self.is_briscola }

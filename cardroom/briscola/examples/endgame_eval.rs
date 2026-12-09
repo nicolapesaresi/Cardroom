@@ -11,7 +11,7 @@ fn main() {
     let pos = positional(&args);
     if pos.is_empty() {
         eprintln!("Usage: endgame_eval <agent> [n_endgames] [--csv] [--threads N]");
-        eprintln!("Available agents: bot, random, mcts");
+        eprintln!("Available agents: bot, random, mcts[:N|:Nms], ismcts[:N|:Nms], ismcts-bot[:N|:Nms]");
         std::process::exit(1);
     }
     init_threads(&args);

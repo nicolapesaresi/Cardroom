@@ -3,7 +3,7 @@ use crate::env::cards::{BriscolaCard, BriscolaSuit};
 use crate::env::dealer::BriscolaDealer;
 use crate::env::env::{BriscolaEnv, BriscolaResult};
 use indicatif::{ProgressBar, ProgressStyle};
-use rayon::prelude::*;
+use crate::utils::par::par_map;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct TrickRecord {
@@ -212,32 +212,27 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
         .progress_chars("=>-"),
     );
 
-    // Rounds are independent: play them in parallel (one env per worker), live
-    // win counts kept in atomics for the progress bar. `collect` keeps round order.
+    // Rounds are independent: play them in parallel (one env per round), live
+    // win counts kept in atomics for the progress bar. `par_map` keeps round order.
     let live = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]; // a0, a1, draw
-    let rounds: Vec<BenchmarkRound> = (0..n_rounds)
-        .into_par_iter()
-        .map_init(
-            || BriscolaEnv::new_with_names(names.clone()),
-            |env, _| {
-                let round = benchmark_game(env, &agents);
-                for record in [&round.game1, &round.game2] {
-                    let slot = record.winning_agent.unwrap_or(2);
-                    live[slot].fetch_add(1, Ordering::Relaxed);
-                }
-                let [w0, w1, d] = live.each_ref().map(|c| c.load(Ordering::Relaxed));
-                let total = (w0 + w1 + d).max(1) as f64;
-                pb.set_message(format!(
-                    "{}: {:.0}%  {}: {:.0}%  D: {:.0}%",
-                    names[0], w0 as f64 / total * 100.0,
-                    names[1], w1 as f64 / total * 100.0,
-                    d as f64 / total * 100.0,
-                ));
-                pb.inc(1);
-                round
-            },
-        )
-        .collect();
+    let rounds: Vec<BenchmarkRound> = par_map(n_rounds, |_| {
+        let mut env = BriscolaEnv::new_with_names(names.clone());
+        let round = benchmark_game(&mut env, &agents);
+        for record in [&round.game1, &round.game2] {
+            let slot = record.winning_agent.unwrap_or(2);
+            live[slot].fetch_add(1, Ordering::Relaxed);
+        }
+        let [w0, w1, d] = live.each_ref().map(|c| c.load(Ordering::Relaxed));
+        let total = (w0 + w1 + d).max(1) as f64;
+        pb.set_message(format!(
+            "{}: {:.0}%  {}: {:.0}%  D: {:.0}%",
+            names[0], w0 as f64 / total * 100.0,
+            names[1], w1 as f64 / total * 100.0,
+            d as f64 / total * 100.0,
+        ));
+        pb.inc(1);
+        round
+    });
     pb.finish_and_clear();
 
     if csv {

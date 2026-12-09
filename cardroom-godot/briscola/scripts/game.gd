@@ -81,6 +81,8 @@ func _make_agent_node(agent_name: String) -> Node:
 			return BotAgentNode.new()
 		GameConfig.MCTS:
 			return MCTSAgentNode.new()
+		GameConfig.ISMCTS:
+			return ISMCTSAgentNode.new()
 		_:
 			return null
 

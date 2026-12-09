@@ -6,12 +6,12 @@
 //! every legal action.
 
 use indicatif::{ProgressBar, ProgressStyle};
-use rayon::prelude::*;
 
 use crate::agents::algorithms::minimax::{action_values, minimax};
 use crate::agents::bot::BotAgent;
 use crate::agents::generic::BriscolaAgent;
 use crate::env::env::BriscolaEnv;
+use crate::utils::par::par_map;
 
 #[derive(Clone, Debug)]
 pub struct EndgameRecord {
@@ -101,15 +101,12 @@ pub fn evaluate_n_endgames(agent: &dyn BriscolaAgent, n_endgames: usize, csv: bo
             .progress_chars("=>-"),
     );
 
-    let records: Vec<[EndgameRecord; 2]> = (0..n_endgames)
-        .into_par_iter()
-        .map(|_| {
-            let start = generate_endgame();
-            let pair = [evaluate_endgame(&start, agent, 0), evaluate_endgame(&start, agent, 1)];
-            pb.inc(1);
-            pair
-        })
-        .collect();
+    let records: Vec<[EndgameRecord; 2]> = par_map(n_endgames, |_| {
+        let start = generate_endgame();
+        let pair = [evaluate_endgame(&start, agent, 0), evaluate_endgame(&start, agent, 1)];
+        pb.inc(1);
+        pair
+    });
     pb.finish_and_clear();
 
     if csv {

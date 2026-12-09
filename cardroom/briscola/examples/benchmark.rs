@@ -11,7 +11,7 @@ fn main() {
     let pos = positional(&args);
     if pos.len() < 2 {
         eprintln!("Usage: benchmark <agent0> <agent1> [n_rounds] [--csv] [--threads N]");
-        eprintln!("Available agents: bot, random, mcts");
+        eprintln!("Available agents: bot, random, mcts[:N|:Nms], ismcts[:N|:Nms], ismcts-bot[:N|:Nms]");
         std::process::exit(1);
     }
     init_threads(&args);

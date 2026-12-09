@@ -1,8 +1,11 @@
-use rayon::prelude::*;
+use std::time::Instant;
+
+use super::algorithms::budget::Budget;
 use super::generic::BriscolaAgent;
 use crate::env::env::{BriscolaEnv, BriscolaObs, BriscolaResult};
 use crate::env::player::BriscolaAction;
 use crate::env::utils::env_from_obs;
+use crate::utils::par::par_map;
 
 /// Flat Monte Carlo search with UCB1 at the root (determinized).
 ///
@@ -16,9 +19,11 @@ use crate::env::utils::env_from_obs;
 ///
 /// With `threads > 1` the simulation budget is split across independent root
 /// searches run in parallel (root parallelization) and their statistics merged.
+/// A time budget applies to every search; without the `parallel` feature the
+/// searches run one after the other.
 pub struct MCTSAgent {
     name: String,
-    simulations: usize,
+    budget: Budget,
     exploration_c: f32,
     tie_tolerance: f32,
     threads: usize,
@@ -34,7 +39,7 @@ impl MCTSAgent {
     pub fn new(name: String, simulations: usize) -> Self {
         Self {
             name,
-            simulations,
+            budget: Budget::Iterations(simulations),
             exploration_c: std::f32::consts::SQRT_2,
             tie_tolerance: 0.0,
             threads: 1,
@@ -54,6 +59,12 @@ impl MCTSAgent {
         self
     }
 
+    /// Replaces the simulation count, e.g. with a time limit.
+    pub fn with_budget(mut self, budget: Budget) -> Self {
+        self.budget = budget;
+        self
+    }
+
     /// Number of parallel root searches the simulation budget is split into.
     pub fn with_threads(mut self, threads: usize) -> Self {
         self.threads = threads.max(1);
@@ -68,9 +79,9 @@ impl BriscolaAgent for MCTSAgent {
 
     fn select_action(&self, obs: BriscolaObs) -> BriscolaAction {
         let stats = if self.threads <= 1 {
-            search(&obs, self.simulations, self.exploration_c)
+            search(&obs, self.budget, Instant::now(), self.exploration_c)
         } else {
-            parallel_search(&obs, self.simulations, self.exploration_c, self.threads)
+            parallel_search(&obs, self.budget, self.exploration_c, self.threads)
         };
         stats.best_action(self.tie_tolerance)
     }
@@ -151,7 +162,7 @@ impl RootStats {
     }
 }
 
-fn search(obs: &BriscolaObs, simulations: usize, c: f32) -> RootStats {
+fn search(obs: &BriscolaObs, budget: Budget, start: Instant, c: f32) -> RootStats {
     let root_player = obs.current_player_id;
     let n_actions = obs.player.hand.len();
     let mut stats = RootStats::new(n_actions);
@@ -159,7 +170,8 @@ fn search(obs: &BriscolaObs, simulations: usize, c: f32) -> RootStats {
         return stats; // forced move, nothing to search
     }
 
-    for _ in 0..simulations {
+    let mut clock = budget.start_at(start);
+    while clock.tick() {
         let action = stats.select_ucb(c);
         let mut env = env_from_obs(obs);
         env.step(BriscolaAction::from_idx(action));
@@ -170,19 +182,15 @@ fn search(obs: &BriscolaObs, simulations: usize, c: f32) -> RootStats {
     stats
 }
 
-fn parallel_search(obs: &BriscolaObs, simulations: usize, c: f32, threads: usize) -> RootStats {
+fn parallel_search(obs: &BriscolaObs, budget: Budget, c: f32, threads: usize) -> RootStats {
     let n_actions = obs.player.hand.len();
     if n_actions <= 1 {
         return RootStats::new(n_actions);
     }
-    (0..threads)
-        .into_par_iter()
-        .map(|t| {
-            // spread the remainder over the first workers
-            let sims = simulations / threads + usize::from(t < simulations % threads);
-            search(obs, sims, c)
-        })
-        .reduce(|| RootStats::new(n_actions), RootStats::merge)
+    let start = Instant::now(); // one deadline for every search
+    par_map(threads, |t| search(obs, budget.split(t, threads), start, c))
+        .into_iter()
+        .fold(RootStats::new(n_actions), RootStats::merge)
 }
 
 /// Plays uniformly random moves until the game ends.
@@ -275,8 +283,8 @@ mod tests {
     fn search_spends_exact_budget_sequential_and_parallel() {
         let env = BriscolaEnv::new();
         let obs = env.get_obs();
-        assert_eq!(search(&obs, 301, 1.4).total_visits, 301);
-        assert_eq!(parallel_search(&obs, 301, 1.4, 4).total_visits, 301);
+        assert_eq!(search(&obs, Budget::Iterations(301), Instant::now(), 1.4).total_visits, 301);
+        assert_eq!(parallel_search(&obs, Budget::Iterations(301), 1.4, 4).total_visits, 301);
     }
 
     #[test]
@@ -289,5 +297,21 @@ mod tests {
             env.step(a);
         }
         assert_eq!(env.players.iter().map(|p| p.points).sum::<i32>(), 120);
+    }
+
+    /// A time-limited agent answers within its limit (plus slack), also threaded.
+    #[test]
+    fn time_budget_bounds_thinking_time() {
+        use std::time::{Duration, Instant};
+        let obs = BriscolaEnv::new().get_obs();
+        for threads in [1, 2] {
+            let agent = MCTSAgent::new("t".into(), 1).with_budget(Budget::Time(Duration::from_millis(50))).with_threads(threads);
+            let start = Instant::now();
+            agent.select_action(obs.clone());
+            let elapsed = start.elapsed();
+            assert!(elapsed >= Duration::from_millis(50), "stopped early: {:?}", elapsed);
+            // generous slack: debug builds and parallel test runs are slow
+            assert!(elapsed < Duration::from_millis(1000), "overran: {:?}", elapsed);
+        }
     }
 }

@@ -50,7 +50,7 @@ cargo run --release --example benchmark -- bot mcts 100         # paired-deal be
 cargo run --release --example benchmark -- bot mcts 100 --csv   # same, per-trick CSV on stdout
 cargo run --release --example endgame_eval -- mcts 500          # grade endgame play vs exact minimax
 ```
-Available agents: `human`, `bot`, `random`, `mcts`, and `mcts:<N>` for MCTS with N simulations. Benchmarks and endgame evaluation run in parallel on all cores; pass `--threads N` to limit them. For other custom parameters (e.g. MCTS exploration or tie tolerance), edit and run the `play_n_games_custom` / `benchmark_custom` examples.
+Available agents: `human`, `bot`, `random`, `mcts` (flat Monte Carlo) and `ismcts` (Information Set MCTS). Give the tree searches a budget with `mcts:<N>` / `ismcts:<N>` (N iterations per move) or `mcts:<N>ms` / `ismcts:<N>ms` (N milliseconds per move), e.g. `benchmark -- ismcts:100ms mcts:100ms 1000`. Benchmarks and endgame evaluation run in parallel on all cores; pass `--threads N` to limit them. Building with `--no-default-features` drops the `parallel` feature (rayon) and runs everything on one thread, e.g. for targets without threads. For other custom parameters (e.g. MCTS exploration or tie tolerance), edit and run the `play_n_games_custom` / `benchmark_custom` examples.
 
 ### Analysis
 

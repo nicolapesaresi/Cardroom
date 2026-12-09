@@ -28,13 +28,18 @@ pub fn option_value(args: &[String], name: &str) -> Option<String> {
 }
 
 /// Sizes rayon's global thread pool from `--threads N` (default: all cores).
+/// Without the `parallel` feature everything runs on one thread.
 pub fn init_threads(args: &[String]) {
-    if let Some(n) = option_value(args, "--threads").and_then(|s| s.parse::<usize>().ok()) {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(n.max(1))
-            .build_global()
-            .expect("rayon thread pool already initialised");
-    }
+    let Some(n) = option_value(args, "--threads").and_then(|s| s.parse::<usize>().ok()) else {
+        return;
+    };
+    #[cfg(feature = "parallel")]
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(n.max(1))
+        .build_global()
+        .expect("rayon thread pool already initialised");
+    #[cfg(not(feature = "parallel"))]
+    eprintln!("--threads {} ignored: built without the `parallel` feature", n);
 }
 
 #[cfg(test)]
