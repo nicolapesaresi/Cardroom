@@ -48,8 +48,9 @@ cargo run                              # compile and run main.rs
 cargo run --example play_n_games -- bot random 100   # run N games between two agents
 cargo run --release --example benchmark -- bot mcts 100         # paired-deal benchmark (summary)
 cargo run --release --example benchmark -- bot mcts 100 --csv   # same, per-trick CSV on stdout
+cargo run --release --example endgame_eval -- mcts 500          # grade endgame play vs exact minimax
 ```
-Available agents: `human`, `bot`, `random`, `mcts`. To use agents with custom parameters (e.g. MCTS simulations), edit and run the `play_n_games_custom` / `benchmark_custom` examples.
+Available agents: `human`, `bot`, `random`, `mcts`, and `mcts:<N>` for MCTS with N simulations. Benchmarks and endgame evaluation run in parallel on all cores; pass `--threads N` to limit them. For other custom parameters (e.g. MCTS exploration or tie tolerance), edit and run the `play_n_games_custom` / `benchmark_custom` examples.
 
 ### Analysis
 

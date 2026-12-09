@@ -42,6 +42,24 @@ pub fn minimax(obs: BriscolaObs) -> BriscolaAction {
     best_action
 }
 
+/// Exact minimax value (final point margin for the player to move) of every
+/// legal action in a fully determined `env`.
+///
+/// Unlike `minimax`, each action is searched with a full alpha-beta window, so
+/// the values are exact for all actions, not just the best one. Used by the
+/// endgame evaluation to grade an agent's moves.
+pub fn action_values(env: &BriscolaEnv) -> Vec<(BriscolaAction, i32)> {
+    let root_player = env.current_player_id;
+    env.get_legal_actions()
+        .into_iter()
+        .map(|action| {
+            let mut child = env.clone();
+            child.step(action);
+            (action, minimax_value(&child, root_player, i32::MIN, i32::MAX))
+        })
+        .collect()
+}
+
 
 fn minimax_value(env: &BriscolaEnv, root_player: usize, mut alpha: i32, mut beta: i32) -> i32 {
     if env.done {
@@ -144,6 +162,23 @@ mod tests {
                 realised,
                 guaranteed
             );
+        }
+    }
+
+    /// `action_values` must agree with `minimax`: the chosen action has the max value.
+    #[test]
+    fn test_action_values_consistent_with_minimax() {
+        for _ in 0..50 {
+            let mut env = BriscolaEnv::new();
+            while !env.dealer.deck.is_empty() {
+                env.step(BriscolaAction::Card0);
+            }
+            let values = action_values(&env);
+            assert_eq!(values.len(), env.get_legal_actions().len());
+            let best = values.iter().map(|&(_, v)| v).max().unwrap();
+            let chosen = minimax(env.get_obs());
+            let chosen_value = values.iter().find(|&&(a, _)| a == chosen).unwrap().1;
+            assert_eq!(chosen_value, best);
         }
     }
 

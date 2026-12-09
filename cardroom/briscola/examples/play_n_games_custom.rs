@@ -20,6 +20,7 @@ fn main() {
     // let bot = BotAgent::default();
     // let random = RandomAgent::default();
     // let mcts = MCTSAgent::default();
+    // MCTS options: .with_exploration(c), .with_tie_tolerance(t), .with_threads(n)
     let mcts100 = MCTSAgent::new("mcts100".to_string(), 100);
     let mcts1k = MCTSAgent::new("mcts1k".to_string(), 1000);
 

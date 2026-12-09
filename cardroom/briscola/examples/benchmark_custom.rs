@@ -1,5 +1,5 @@
 // Edit the agents vec below to choose which agents play, then run with:
-//   cargo run --example benchmark_custom -- [n_rounds]
+//   cargo run --release --example benchmark_custom -- [n_rounds] [--threads N]
 #![allow(unused_imports)]
 
 use briscola::agents::bot::BotAgent;
@@ -8,16 +8,19 @@ use briscola::agents::human::HumanAgent;
 use briscola::agents::mcts::MCTSAgent;
 use briscola::agents::random::RandomAgent;
 use briscola::utils::benchmark::benchmark_n_games;
+use briscola::utils::cli::{init_threads, positional};
 
 const DEFAULT_N_ROUNDS: usize = 100;
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let n_rounds: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_N_ROUNDS);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    init_threads(&args);
+    let n_rounds: usize = positional(&args).first().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_N_ROUNDS);
 
     let agents: Vec<Box<dyn BriscolaAgent>> = vec![
-        Box::new(MCTSAgent::new("mcts100".to_string(), 100)),
-        Box::new(MCTSAgent::new("mcts1k".to_string(), 1000)),
+        // MCTS options: .with_exploration(c), .with_tie_tolerance(t), .with_threads(n)
+        Box::new(MCTSAgent::new("mcts500".to_string(), 500)),
+        Box::new(MCTSAgent::new("mcts5k".to_string(), 5000)),
         // Box::new(BotAgent::default()),
         // Box::new(RandomAgent::default()),
         // Box::new(HumanAgent::default()),

@@ -3,6 +3,8 @@ use crate::env::cards::{BriscolaCard, BriscolaSuit};
 use crate::env::dealer::BriscolaDealer;
 use crate::env::env::{BriscolaEnv, BriscolaResult};
 use indicatif::{ProgressBar, ProgressStyle};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct TrickRecord {
     pub trick_num: u8,
@@ -197,7 +199,6 @@ pub fn benchmark_game(env: &mut BriscolaEnv, agents: &[Box<dyn BriscolaAgent>]) 
 
 pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, csv: bool) {
     let names: Vec<String> = agents.iter().map(|a| a.name().to_string()).collect();
-    let mut env = BriscolaEnv::new_with_names(names.clone());
     let mut wins = [0usize; 2];
     let mut draws = 0usize;
     let mut points_total = [0i64; 2];
@@ -211,13 +212,39 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
         .progress_chars("=>-"),
     );
 
+    // Rounds are independent: play them in parallel (one env per worker), live
+    // win counts kept in atomics for the progress bar. `collect` keeps round order.
+    let live = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]; // a0, a1, draw
+    let rounds: Vec<BenchmarkRound> = (0..n_rounds)
+        .into_par_iter()
+        .map_init(
+            || BriscolaEnv::new_with_names(names.clone()),
+            |env, _| {
+                let round = benchmark_game(env, &agents);
+                for record in [&round.game1, &round.game2] {
+                    let slot = record.winning_agent.unwrap_or(2);
+                    live[slot].fetch_add(1, Ordering::Relaxed);
+                }
+                let [w0, w1, d] = live.each_ref().map(|c| c.load(Ordering::Relaxed));
+                let total = (w0 + w1 + d).max(1) as f64;
+                pb.set_message(format!(
+                    "{}: {:.0}%  {}: {:.0}%  D: {:.0}%",
+                    names[0], w0 as f64 / total * 100.0,
+                    names[1], w1 as f64 / total * 100.0,
+                    d as f64 / total * 100.0,
+                ));
+                pb.inc(1);
+                round
+            },
+        )
+        .collect();
+    pb.finish_and_clear();
+
     if csv {
         println!("round,game,trick,agent0,agent1,briscola_suit,had_briscola,trick_points,agent0_cumpts,agent1_cumpts,agent0_took_trick,agent0_card,agent1_card,first_agent,agent0_final,agent1_final,game_winner");
     }
 
-    for round_idx in 1..=n_rounds {
-        let round = benchmark_game(&mut env, &agents);
-
+    for (round_idx, round) in rounds.iter().enumerate().map(|(i, r)| (i + 1, r)) {
         for (record, game_num) in [(&round.game1, 1usize), (&round.game2, 2usize)] {
             match record.winning_agent {
                 Some(0) => wins[0] += 1,
@@ -257,20 +284,7 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
                 }
             }
         }
-
-        let total_games = (wins[0] + wins[1] + draws) as f64;
-        pb.set_message(format!(
-            "{}: {:.0}%  {}: {:.0}%  D: {:.0}%",
-            names[0],
-            wins[0] as f64 / total_games * 100.0,
-            names[1],
-            wins[1] as f64 / total_games * 100.0,
-            draws as f64 / total_games * 100.0,
-        ));
-        pb.inc(1);
     }
-
-    pb.finish_and_clear();
 
     if !csv {
         let n_games = (n_rounds * 2) as f64;
