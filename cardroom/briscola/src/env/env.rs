@@ -136,7 +136,7 @@ impl BriscolaEnv {
             player.reset();
         }
         // draw first player
-        self.current_player_id = rand::random_range(0..self.n_players);
+        self.current_player_id = crate::rng::random_range(0..self.n_players);
         self.set_turn_order(self.current_player_id);
         // deal first 3 cards
         for &id in &self.turn_order {
@@ -207,6 +207,25 @@ impl BriscolaEnv {
                     self.players[*id].hand.push(self.dealer.deal());
                 }
             }
+        }
+    }
+
+    /// Like `step`, but every draw before the last one gives each seat a fixed deck
+    /// position (seat 0 the top card, seat 1 the next) whoever won the trick. Games
+    /// on the same deck then deal each seat the same cards whatever is played, so a
+    /// deal can be replayed with the agents' seats swapped. The last draw is left
+    /// as is: the trick winner takes the hidden card, the loser the face-up trump.
+    /// Each seat still draws uniformly random unseen cards, so play is unaffected.
+    pub fn step_with_seat_draws(&mut self, action: BriscolaAction) {
+        let deck = &self.dealer.deck;
+        let n = deck.len();
+        let fixed = (n >= 4).then(|| (deck[n - 1], deck[n - 2]));
+        self.step(action);
+        if let Some((seat0, seat1)) = fixed
+            && self.dealer.deck.len() == n - 2
+        {
+            *self.players[0].hand.last_mut().unwrap() = seat0;
+            *self.players[1].hand.last_mut().unwrap() = seat1;
         }
     }
 
@@ -312,6 +331,34 @@ impl BriscolaEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seat_draws_do_not_depend_on_play() {
+        for _ in 0..200 {
+            let deck = BriscolaDealer::new().deck;
+            let mut received: Vec<[Vec<u8>; 2]> = vec![];
+            for _ in 0..2 {
+                let mut env = BriscolaEnv::new();
+                env.reset_with_deck(deck.clone());
+                let mut seen: [Vec<u8>; 2] = [vec![], vec![]];
+                let ids = |env: &BriscolaEnv, p: usize| env.players[p].hand.iter().map(|c| c.id()).collect::<Vec<_>>();
+                for (p, s) in seen.iter_mut().enumerate() { s.extend(ids(&env, p)); }
+                while !env.done {
+                    let legal = env.get_legal_actions();
+                    let deck_before = env.dealer.deck.len();
+                    env.step_with_seat_draws(legal[crate::rng::random_range(0..legal.len())]);
+                    if env.dealer.deck.len() < deck_before && deck_before >= 4 {
+                        for (p, s) in seen.iter_mut().enumerate() { s.push(*ids(&env, p).last().unwrap()); }
+                    }
+                }
+                assert_eq!(env.players.iter().map(|p| p.points).sum::<i32>(), 120);
+                let distinct: std::collections::HashSet<u8> = env.played_cards_history.iter().map(|c| c.id()).collect();
+                assert_eq!(distinct.len(), 40, "every card played exactly once");
+                received.push(seen);
+            }
+            assert_eq!(received[0], received[1], "random play changed what a seat was dealt");
+        }
+    }
     use rstest::rstest;
 
     fn play_game() -> BriscolaEnv {
