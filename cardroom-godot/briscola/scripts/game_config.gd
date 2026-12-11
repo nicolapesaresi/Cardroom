@@ -15,7 +15,7 @@ const ISMCTS_DEFAULTS := {
 	"use_time": true,      # budget: time per move (true) or iterations per move
 	"time_ms": 1000,
 	"iterations": 5000,
-	"bot_rollout": true,   # Bot-rule playouts (stronger) or random ones
+	"bot_rollout": false,  # random playouts (unbiased); Bot-rule playouts for comparison only
 	"exploration": 0.7,
 	"threads": 1,
 }
