@@ -197,13 +197,70 @@ pub fn benchmark_game(env: &mut BriscolaEnv, agents: &[Box<dyn BriscolaAgent>]) 
     }
 }
 
-pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, csv: bool) {
-    let names: Vec<String> = agents.iter().map(|a| a.name().to_string()).collect();
-    let mut wins = [0usize; 2];
-    let mut draws = 0usize;
-    let mut points_total = [0i64; 2];
+/// Aggregate result of a paired benchmark, from agent 0's point of view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BenchmarkSummary {
+    pub rounds: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub draws: usize,
+    /// Sum of agent 0's point margin over all games.
+    pub margin_total: i64,
+}
 
-    let pb = ProgressBar::new(n_rounds as u64);
+impl BenchmarkSummary {
+    pub fn from_rounds(rounds: &[BenchmarkRound]) -> Self {
+        let mut s = Self { rounds: rounds.len(), ..Self::default() };
+        for record in rounds.iter().flat_map(|r| [&r.game1, &r.game2]) {
+            match record.winning_agent {
+                Some(0) => s.wins += 1,
+                Some(_) => s.losses += 1,
+                None => s.draws += 1,
+            }
+            s.margin_total += (record.agent_points[0] - record.agent_points[1]) as i64;
+        }
+        s
+    }
+
+    pub fn games(&self) -> usize { 2 * self.rounds }
+
+    /// (wins + draws/2) / games.
+    pub fn score(&self) -> f64 {
+        (self.wins as f64 + 0.5 * self.draws as f64) / self.games().max(1) as f64
+    }
+
+    /// Standard error of `score`, treating each round (two paired games) as one sample.
+    pub fn score_se(&self, rounds: &[BenchmarkRound]) -> f64 {
+        let per_round: Vec<f64> = rounds
+            .iter()
+            .map(|r| [&r.game1, &r.game2].iter().map(|g| match g.winning_agent {
+                Some(0) => 1.0,
+                Some(_) => 0.0,
+                None => 0.5,
+            }).sum::<f64>() / 2.0)
+            .collect();
+        let n = per_round.len() as f64;
+        if n < 2.0 {
+            return f64::NAN;
+        }
+        let mean = per_round.iter().sum::<f64>() / n;
+        let var = per_round.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+        (var / n).sqrt()
+    }
+
+    /// Wins / (wins + losses): the share of decisive games won.
+    pub fn decisive_win_rate(&self) -> f64 {
+        self.wins as f64 / (self.wins + self.losses).max(1) as f64
+    }
+
+    pub fn avg_margin(&self) -> f64 { self.margin_total as f64 / self.games().max(1) as f64 }
+}
+
+/// Plays `n_rounds` paired rounds in parallel (one env per round), in round order.
+/// With `progress`, shows a live bar with win rates.
+pub fn play_rounds(agents: &[Box<dyn BriscolaAgent>], n_rounds: usize, progress: bool) -> Vec<BenchmarkRound> {
+    let names: Vec<String> = agents.iter().map(|a| a.name().to_string()).collect();
+    let pb = if progress { ProgressBar::new(n_rounds as u64) } else { ProgressBar::hidden() };
     pb.set_style(
         ProgressStyle::with_template(
             "{spinner:.green} [{bar:40.cyan/blue}] {pos}/{len}  {msg}  ({per_sec}, eta {eta})",
@@ -212,12 +269,11 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
         .progress_chars("=>-"),
     );
 
-    // Rounds are independent: play them in parallel (one env per round), live
-    // win counts kept in atomics for the progress bar. `par_map` keeps round order.
+    // Live win counts kept in atomics for the progress bar. `par_map` keeps round order.
     let live = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]; // a0, a1, draw
     let rounds: Vec<BenchmarkRound> = par_map(n_rounds, |_| {
         let mut env = BriscolaEnv::new_with_names(names.clone());
-        let round = benchmark_game(&mut env, &agents);
+        let round = benchmark_game(&mut env, agents);
         for record in [&round.game1, &round.game2] {
             let slot = record.winning_agent.unwrap_or(2);
             live[slot].fetch_add(1, Ordering::Relaxed);
@@ -234,6 +290,13 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
         round
     });
     pb.finish_and_clear();
+    rounds
+}
+
+pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, csv: bool) {
+    let names: Vec<String> = agents.iter().map(|a| a.name().to_string()).collect();
+    let rounds = play_rounds(&agents, n_rounds, true);
+    let summary = BenchmarkSummary::from_rounds(&rounds);
 
     if csv {
         println!("round,game,trick,agent0,agent1,briscola_suit,had_briscola,trick_points,agent0_cumpts,agent1_cumpts,agent0_took_trick,agent0_card,agent1_card,first_agent,agent0_final,agent1_final,game_winner");
@@ -241,14 +304,6 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
 
     for (round_idx, round) in rounds.iter().enumerate().map(|(i, r)| (i + 1, r)) {
         for (record, game_num) in [(&round.game1, 1usize), (&round.game2, 2usize)] {
-            match record.winning_agent {
-                Some(0) => wins[0] += 1,
-                Some(1) => wins[1] += 1,
-                _ => draws += 1,
-            }
-            points_total[0] += record.agent_points[0] as i64;
-            points_total[1] += record.agent_points[1] as i64;
-
             if csv {
                 let winner_str = match record.winning_agent {
                     Some(0) => "agent0",
@@ -282,19 +337,21 @@ pub fn benchmark_n_games(agents: Vec<Box<dyn BriscolaAgent>>, n_rounds: usize, c
     }
 
     if !csv {
-        let n_games = (n_rounds * 2) as f64;
+        let (n_games, s) = (summary.games() as f64, &summary);
         println!(
             "Benchmark over {} rounds ({} games)  ({}=A0  vs  {}=A1)",
-            n_rounds,
-            n_rounds * 2,
-            names[0],
-            names[1]
+            n_rounds, s.games(), names[0], names[1]
         );
-        println!("  {} wins: {:4}  ({:.1}%)", names[0], wins[0], wins[0] as f64 / n_games * 100.0);
-        println!("  {} wins: {:4}  ({:.1}%)", names[1], wins[1], wins[1] as f64 / n_games * 100.0);
-        println!("  Draws:   {:4}  ({:.1}%)", draws, draws as f64 / n_games * 100.0);
-        println!("  Avg {} points/game: {:.1}", names[0], points_total[0] as f64 / n_games);
-        println!("  Avg {} points/game: {:.1}", names[1], points_total[1] as f64 / n_games);
+        println!("  {} wins: {:4}  ({:.1}%)", names[0], s.wins, s.wins as f64 / n_games * 100.0);
+        println!("  {} wins: {:4}  ({:.1}%)", names[1], s.losses, s.losses as f64 / n_games * 100.0);
+        println!("  Draws:   {:4}  ({:.1}%)", s.draws, s.draws as f64 / n_games * 100.0);
+        // the two scores always sum to 120
+        println!("  Avg {} points/game: {:.1}", names[0], 60.0 + s.avg_margin() / 2.0);
+        println!("  Avg {} points/game: {:.1}", names[1], 60.0 - s.avg_margin() / 2.0);
+        println!(
+            "  {} score: {:.1}% ± {:.1}  (decisive games won: {:.1}%)",
+            names[0], s.score() * 100.0, summary.score_se(&rounds) * 100.0, s.decisive_win_rate() * 100.0
+        );
     }
 }
 
@@ -457,6 +514,33 @@ mod tests {
                 assert_eq!(total, 120);
             }
         }
+    }
+
+    #[test]
+    fn summary_counts_every_game_once() {
+        let rounds = play_rounds(&make_agents(), 20, false);
+        let s = BenchmarkSummary::from_rounds(&rounds);
+        assert_eq!(s.wins + s.losses + s.draws, 40);
+        assert!((0.0..=1.0).contains(&s.score()));
+        assert!(s.score_se(&rounds) >= 0.0);
+        let margins: i64 = rounds.iter().flat_map(|r| [&r.game1, &r.game2])
+            .map(|g| (g.agent_points[0] - g.agent_points[1]) as i64).sum();
+        assert_eq!(s.margin_total, margins);
+    }
+
+    /// Same seed, same games: also with a root-parallel ISMCTS and a parallel pool.
+    #[test]
+    fn seeded_benchmarks_are_reproducible() {
+        use crate::agents::utils::make_agent;
+        let run = |seed: u64| {
+            let agents = vec![make_agent("ismcts:200:t=2"), make_agent("random")];
+            crate::rng::scoped(seed, || {
+                let rounds = play_rounds(&agents, 12, false);
+                rounds.iter().flat_map(|r| [r.game1.agent_points, r.game2.agent_points]).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(run(3), run(3));
+        assert_ne!(run(3), run(4));
     }
 
     #[test]
