@@ -1,5 +1,5 @@
 // Edit the agents vec below to choose which agents play, then run with:
-//   cargo run --release --example benchmark_custom -- [n_rounds] [--threads N]
+//   cargo run --release --example benchmark_custom -- [n_rounds] [--threads N] [--seed N]
 #![allow(unused_imports)]
 
 use briscola::agents::bot::BotAgent;
@@ -8,13 +8,14 @@ use briscola::agents::human::HumanAgent;
 use briscola::agents::mcts::MCTSAgent;
 use briscola::agents::random::RandomAgent;
 use briscola::utils::benchmark::benchmark_n_games;
-use briscola::utils::cli::{init_threads, positional};
+use briscola::utils::cli::{init_seed, init_threads, positional};
 
 const DEFAULT_N_ROUNDS: usize = 100;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     init_threads(&args);
+    init_seed(&args);
     let n_rounds: usize = positional(&args).first().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_N_ROUNDS);
 
     let agents: Vec<Box<dyn BriscolaAgent>> = vec![

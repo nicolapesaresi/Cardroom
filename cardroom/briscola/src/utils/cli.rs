@@ -1,7 +1,7 @@
 //! Tiny argument helpers shared by the examples.
 
 /// Options that take a value (the value is not a positional argument).
-const VALUE_OPTIONS: &[&str] = &["--threads"];
+const VALUE_OPTIONS: &[&str] = &["--threads", "--seed"];
 
 /// Positional arguments: everything that is not an option or an option's value.
 pub fn positional(args: &[String]) -> Vec<&str> {
@@ -40,6 +40,15 @@ pub fn init_threads(args: &[String]) {
         .expect("rayon thread pool already initialised");
     #[cfg(not(feature = "parallel"))]
     eprintln!("--threads {} ignored: built without the `parallel` feature", n);
+}
+
+/// Seeds the main thread's RNG from `--seed N`, making runs with iteration
+/// budgets reproducible (time budgets still depend on machine speed).
+/// Returns the seed, if given.
+pub fn init_seed(args: &[String]) -> Option<u64> {
+    let seed = option_value(args, "--seed").and_then(|s| s.parse::<u64>().ok())?;
+    crate::rng::seed(seed);
+    Some(seed)
 }
 
 #[cfg(test)]

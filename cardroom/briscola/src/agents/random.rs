@@ -1,4 +1,3 @@
-use rand::prelude::IndexedRandom;
 use super::generic::BriscolaAgent;
 use crate::env::env::BriscolaObs;
 use crate::env::player::BriscolaAction;  
@@ -27,7 +26,7 @@ impl BriscolaAgent for RandomAgent {
     fn select_action(&self, obs: BriscolaObs) -> BriscolaAction {
         let env = env_from_obs(&obs);
         let legal_actions = env.get_legal_actions();
-        *legal_actions.choose(&mut rand::rng()).unwrap()
+        *crate::rng::choose(&legal_actions).unwrap()
     }
 }
 

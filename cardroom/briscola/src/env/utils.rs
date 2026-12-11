@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use rand::seq::SliceRandom;
 use strum::IntoEnumIterator;
 use super::cards::{BriscolaCard, BriscolaFace, BriscolaSuit};
 use super::dealer::BriscolaDealer;
@@ -56,7 +55,7 @@ pub fn env_from_obs(obs: &BriscolaObs) -> BriscolaEnv {
                     id != spy_id && !known.contains(&id)
                 })
                 .collect();
-            unknown.shuffle(&mut rand::rng());
+            crate::rng::shuffle(&mut unknown);
 
             // 40 = history + cards_in_deck + current_hand + opponent_hand
             let opponent_hand_size = 40

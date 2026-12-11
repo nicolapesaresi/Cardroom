@@ -15,7 +15,6 @@
 
 use std::time::Instant;
 
-use rand::seq::IndexedRandom;
 
 use super::algorithms::budget::Budget;
 use super::bot::BotAgent;
@@ -46,11 +45,13 @@ pub struct ISMCTSAgent {
 
 impl Default for ISMCTSAgent {
     fn default() -> Self {
-        Self::new("ISMCTS".to_string(), Budget::Iterations(1000))
+        Self::new("ISMCTS".to_string(), Self::DEFAULT_BUDGET)
     }
 }
 
 impl ISMCTSAgent {
+    pub const DEFAULT_BUDGET: Budget = Budget::Iterations(1000);
+
     pub fn new(name: String, budget: Budget) -> Self {
         Self { name, budget, exploration_c: 0.7, margin_weight: 0.05, threads: 1, rollout: Rollout::Random }
     }
@@ -195,7 +196,7 @@ impl Tree {
                 .filter(|&c| !self.nodes[node].children.iter().any(|&ch| self.nodes[ch].card == c))
                 .collect();
 
-            if let Some(&card) = untried.choose(&mut rand::rng()) {
+            if let Some(&card) = crate::rng::choose(&untried) {
                 let mut child = Node::new(card, mover);
                 child.avail = 1;
                 self.nodes.push(child);
@@ -288,7 +289,7 @@ fn rollout(env: &mut BriscolaEnv, policy: Rollout) {
         let action = match policy {
             Rollout::Random => {
                 let n = env.players[env.current_player_id].hand.len();
-                BriscolaAction::from_idx(rand::random_range(0..n))
+                BriscolaAction::from_idx(crate::rng::random_range(0..n))
             }
             Rollout::Bot => BotAgent::rule_action(env),
         };
@@ -341,7 +342,7 @@ mod tests {
                 env.step(BriscolaAction::Card0);
             }
             // decide at a random point of the last three tricks
-            for _ in 0..rand::random_range(0..4) {
+            for _ in 0..crate::rng::random_range(0..4) {
                 env.step(BriscolaAction::Card0);
             }
             let values = action_values(&env);

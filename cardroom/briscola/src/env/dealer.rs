@@ -1,4 +1,3 @@
-use rand::seq::SliceRandom;
 use strum::IntoEnumIterator;
 use super::cards::{BriscolaCard, BriscolaFace, BriscolaSuit};
 
@@ -24,7 +23,7 @@ impl BriscolaDealer {
             }
         }
         // shuffle and set briscola
-        deck.shuffle(&mut rand::rng());
+        crate::rng::shuffle(&mut deck);
         let briscola = deck[0].suit;
 
         for card in &mut deck {
@@ -38,7 +37,7 @@ impl BriscolaDealer {
     }
 
     pub fn shuffle(&mut self) {
-        self.deck.shuffle(&mut rand::rng());
+        crate::rng::shuffle(&mut self.deck);
     }
 
     pub fn from_deck(deck: Vec<BriscolaCard>) -> Self {

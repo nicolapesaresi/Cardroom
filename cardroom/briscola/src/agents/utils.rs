@@ -6,37 +6,103 @@ use super::mcts::MCTSAgent;
 use super::random::RandomAgent;
 use crate::agents::human::HumanAgent;
 
-const AVAILABLE: &str = "human, bot, random, mcts[:<N|Nms>], ismcts[:<N|Nms>], ismcts-bot[:<N|Nms>]";
+pub const AVAILABLE: &str = "human, bot, random, mcts[:<budget>][:c=X][:t=N], \
+ismcts[:<budget>][:c=X][:mw=Y][:t=N], ismcts-bot[...same as ismcts]";
 
-/// Builds an agent from its CLI name. `mcts:N` / `ismcts:N` set N iterations,
-/// `mcts:Nms` / `ismcts:Nms` a time limit of N milliseconds per move.
-/// `ismcts-bot` is ISMCTS with Bot-rule playouts instead of random ones.
-pub fn make_agent(name: &str) -> Box<dyn BriscolaAgent> {
-    if let Some((kind @ ("mcts" | "ismcts" | "ismcts-bot"), spec)) = name.split_once(':') {
-        let Some(budget) = Budget::parse(spec) else {
-            eprintln!("Invalid budget in '{}': use N (iterations) or Nms (milliseconds), N > 0", name);
-            std::process::exit(1);
-        };
-        return match kind {
-            "mcts" => Box::new(MCTSAgent::new(format!("MCTS{}", budget.label()), 0).with_budget(budget)),
-            "ismcts" => Box::new(ISMCTSAgent::new(format!("ISMCTS{}", budget.label()), budget)),
-            _ => Box::new(
-                ISMCTSAgent::new(format!("ISMCTSBot{}", budget.label()), budget).with_rollout(Rollout::Bot),
-            ),
-        };
+/// Search settings parsed from a CLI spec such as `ismcts:10000:c=0.5:mw=0.01:t=4`.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct SearchSpec {
+    budget: Option<Budget>,
+    c: Option<f64>,
+    mw: Option<f64>,
+    threads: Option<usize>,
+}
+
+impl SearchSpec {
+    /// Parses the `:`-separated parts after the agent kind: a budget (`N` iterations or
+    /// `Nms`) and `key=value` settings. `allow_mw` rejects `mw` for agents without it.
+    fn parse(parts: &[&str], allow_mw: bool) -> Result<Self, String> {
+        let mut spec = SearchSpec::default();
+        for part in parts {
+            match part.split_once('=') {
+                Some(("c", v)) => spec.c = Some(v.parse().map_err(|_| format!("bad c '{}'", v))?),
+                Some(("mw", v)) if allow_mw => {
+                    spec.mw = Some(v.parse().map_err(|_| format!("bad mw '{}'", v))?)
+                }
+                Some(("t", v)) => {
+                    spec.threads = Some(v.parse().ok().filter(|&n| n > 0).ok_or(format!("bad t '{}'", v))?)
+                }
+                Some((k, _)) => return Err(format!("unknown setting '{}'", k)),
+                None if spec.budget.is_none() => {
+                    spec.budget = Some(Budget::parse(part).ok_or(format!(
+                        "bad budget '{}': use N (iterations) or Nms (milliseconds), N > 0",
+                        part
+                    ))?)
+                }
+                None => return Err(format!("budget given twice ('{}')", part)),
+            }
+        }
+        Ok(spec)
     }
-    match name {
+
+    /// Name suffix listing the settings that were given, e.g. `1000:c0.5:mw0.01`.
+    fn label(&self) -> String {
+        let mut out = self.budget.map(|b| b.label()).unwrap_or_default();
+        let mut push = |s: String| {
+            if !out.is_empty() {
+                out.push(':');
+            }
+            out.push_str(&s);
+        };
+        if let Some(c) = self.c { push(format!("c{}", c)); }
+        if let Some(mw) = self.mw { push(format!("mw{}", mw)); }
+        if let Some(t) = self.threads { push(format!("t{}", t)); }
+        out
+    }
+}
+
+/// Builds an agent from its CLI name, exiting with a message if the name is invalid.
+pub fn make_agent(name: &str) -> Box<dyn BriscolaAgent> {
+    try_make_agent(name).unwrap_or_else(|e| {
+        eprintln!("Invalid agent '{}': {}. Available: {}", name, e, AVAILABLE);
+        std::process::exit(1);
+    })
+}
+
+/// Builds an agent from its CLI name. Search agents take `:`-separated options:
+/// a budget (`N` iterations or `Nms` per move), `c=X` (exploration), `mw=Y`
+/// (ISMCTS margin weight) and `t=N` (root-parallel threads), e.g.
+/// `ismcts:10000:c=0.5:mw=0.01`. `ismcts-bot` uses Bot-rule playouts (comparison only).
+pub fn try_make_agent(name: &str) -> Result<Box<dyn BriscolaAgent>, String> {
+    let mut parts = name.split(':');
+    let kind = parts.next().unwrap_or_default();
+    let rest: Vec<&str> = parts.collect();
+    let agent: Box<dyn BriscolaAgent> = match kind {
+        "human" | "bot" | "random" if !rest.is_empty() => return Err("takes no options".into()),
         "human" => Box::new(HumanAgent::default()),
         "bot" => Box::new(BotAgent::default()),
         "random" => Box::new(RandomAgent::default()),
-        "mcts" => Box::new(MCTSAgent::default()),
-        "ismcts" => Box::new(ISMCTSAgent::default()),
-        "ismcts-bot" => Box::new(ISMCTSAgent::default().with_rollout(Rollout::Bot)),
-        _ => {
-            eprintln!("Unknown agent '{}'. Available: {}", name, AVAILABLE);
-            std::process::exit(1);
+        "mcts" => {
+            let spec = SearchSpec::parse(&rest, false)?;
+            let mut a = MCTSAgent::new(format!("MCTS{}", spec.label()), MCTSAgent::DEFAULT_SIMULATIONS);
+            if let Some(b) = spec.budget { a = a.with_budget(b); }
+            if let Some(c) = spec.c { a = a.with_exploration(c as f32); }
+            if let Some(t) = spec.threads { a = a.with_threads(t); }
+            Box::new(a)
         }
-    }
+        "ismcts" | "ismcts-bot" => {
+            let spec = SearchSpec::parse(&rest, true)?;
+            let prefix = if kind == "ismcts" { "ISMCTS" } else { "ISMCTSBot" };
+            let mut a = ISMCTSAgent::new(format!("{}{}", prefix, spec.label()), spec.budget.unwrap_or(ISMCTSAgent::DEFAULT_BUDGET));
+            if kind == "ismcts-bot" { a = a.with_rollout(Rollout::Bot); }
+            if let Some(c) = spec.c { a = a.with_exploration(c); }
+            if let Some(mw) = spec.mw { a = a.with_margin_weight(mw); }
+            if let Some(t) = spec.threads { a = a.with_threads(t); }
+            Box::new(a)
+        }
+        _ => return Err("unknown agent".into()),
+    };
+    Ok(agent)
 }
 
 #[cfg(test)]
@@ -52,7 +118,23 @@ mod tests {
     #[case("ismcts:300", "ISMCTS300")]
     #[case("ismcts:200ms", "ISMCTS200ms")]
     #[case("ismcts-bot:300", "ISMCTSBot300")]
+    #[case("ismcts:1000:c=0.5:mw=0.01", "ISMCTS1000:c0.5:mw0.01")]
+    #[case("ismcts:c=1.4", "ISMCTSc1.4")]
+    #[case("ismcts:200ms:t=4", "ISMCTS200ms:t4")]
+    #[case("mcts:500:c=1", "MCTS500:c1")]
     fn cli_names_build_the_right_agent(#[case] spec: &str, #[case] name: &str) {
         assert_eq!(make_agent(spec).name(), name);
+    }
+
+    #[rstest]
+    #[case("bot:5")]
+    #[case("mcts:300:mw=0.1")]
+    #[case("ismcts:300:300")]
+    #[case("ismcts:c=abc")]
+    #[case("ismcts:t=0")]
+    #[case("ismcts:foo=1")]
+    #[case("nope")]
+    fn invalid_specs_are_rejected(#[case] spec: &str) {
+        assert!(try_make_agent(spec).is_err());
     }
 }

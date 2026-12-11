@@ -31,11 +31,13 @@ pub struct MCTSAgent {
 
 impl Default for MCTSAgent {
     fn default() -> Self {
-        Self::new("MCTS".to_string(), 500)
+        Self::new("MCTS".to_string(), Self::DEFAULT_SIMULATIONS)
     }
 }
 
 impl MCTSAgent {
+    pub const DEFAULT_SIMULATIONS: usize = 500;
+
     pub fn new(name: String, simulations: usize) -> Self {
         Self {
             name,
@@ -215,7 +217,7 @@ fn outcome(env: &BriscolaEnv, player: usize) -> (f32, f32) {
 #[inline]
 fn random_action(env: &BriscolaEnv) -> BriscolaAction {
     let n = env.players[env.current_player_id].hand.len();
-    BriscolaAction::from_idx(rand::random_range(0..n))
+    BriscolaAction::from_idx(crate::rng::random_range(0..n))
 }
 
 #[cfg(test)]
