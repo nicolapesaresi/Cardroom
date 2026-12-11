@@ -8,9 +8,14 @@ dependencies = [
     "matplotlib>=3.9",
     "seaborn>=0.13",
     "scipy>=1.13",
+    "numpy>=2",
+    "cardroom",
 ]
 
 [dependency-groups]
+dev = [
+    "pytest>=8",
+]
 notebook = [
     "jupyter>=1.1",
     "ipykernel>=6.29",
@@ -18,3 +23,6 @@ notebook = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+cardroom = { path = "../cardroom/cardroom-py" }

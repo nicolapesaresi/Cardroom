@@ -18,3 +18,13 @@ import: build
 # run the godot game local without exporting
 play: import
 	godot --path $(CARDROOM_GODOT_ROOT)
+CARDROOM_PYTHON_ROOT := ./cardroom-python
+
+# build the Rust python bindings (briscola_rs) into the python env
+python:
+	cd $(CARDROOM_PYTHON_ROOT) && uv sync --all-groups
+
+# run the rust and python test suites
+test: python
+	cd $(CARDROOM_RUST_ROOT) && cargo test --release
+	cd $(CARDROOM_PYTHON_ROOT) && uv run pytest -q

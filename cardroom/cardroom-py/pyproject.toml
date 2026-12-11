@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "cardroom"
+version = "0.1.0"
+description = "Python bindings of the Cardroom Rust engines (one submodule per game)"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2"]
+
+[tool.maturin]
+module-name = "cardroom"
+features = ["pyo3/extension-module"]
+
+[tool.uv]
+# rebuild the extension when the Rust sources change
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../briscola/src/**/*.rs" },
+]
