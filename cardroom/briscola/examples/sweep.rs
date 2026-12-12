@@ -11,6 +11,8 @@
 //! `name=v1,v2,...` lists (the first list varies slowest). `--threads N` sizes the
 //! pool of games played in parallel. `--seed N` makes each point reproducible
 //! (its seed is derived from N and the point's agents, so resuming does not change it).
+//! `--sequential` plays one round at a time, leaving the whole thread pool to
+//! root-parallel agents (e.g. `ismcts:500ms:t=18`).
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -20,12 +22,12 @@ use std::time::Instant;
 use briscola::agents::utils::try_make_agent;
 use briscola::rng;
 use briscola::utils::benchmark::{BenchmarkSummary, play_rounds};
-use briscola::utils::cli::{init_threads, option_value};
+use briscola::utils::cli::{flag, init_threads, option_value};
 
 const HEADER: &str = "agent,vs,rounds,games,wins,losses,draws,score,score_se,decisive_win_rate,avg_margin,seconds";
 
 fn usage() -> ! {
-    eprintln!("Usage: sweep --agent <template> --vs <template> [--rounds N] [--out file.csv] [--threads N] [--seed N] name=v1,v2,...");
+    eprintln!("Usage: sweep --agent <template> --vs <template> [--rounds N] [--out file.csv] [--threads N] [--seed N] [--sequential] name=v1,v2,...");
     std::process::exit(1);
 }
 
@@ -110,7 +112,11 @@ fn main() {
             rng::seed(rng::derive(seed, &[fnv1a(a), fnv1a(v)]));
         }
         let start = Instant::now();
-        let results = play_rounds(&agents, rounds, true);
+        let results = if flag(&args, "--sequential") {
+            (0..rounds).flat_map(|_| play_rounds(&agents, 1, false)).collect()
+        } else {
+            play_rounds(&agents, rounds, true)
+        };
         let secs = start.elapsed().as_secs_f64();
         let s = BenchmarkSummary::from_rounds(&results);
         let se = s.score_se(&results);
