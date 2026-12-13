@@ -22,6 +22,18 @@ pub fn par_map<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync + Send) -> Vec<R
     }
 }
 
+/// Threads `par_map` spreads over (1 without the `parallel` feature).
+pub fn current_threads() -> usize {
+    #[cfg(feature = "parallel")]
+    {
+        rayon::current_num_threads()
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        1
+    }
+}
+
 /// Runs `f(index, item)` on every item, in parallel like `par_map` (one seed per task).
 pub fn par_for_each_mut<T: Send>(items: &mut [T], f: impl Fn(usize, &mut T) + Sync + Send) {
     let seeds: Vec<u64> = (0..items.len()).map(|_| rng::next_u64()).collect();

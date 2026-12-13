@@ -81,7 +81,7 @@ impl ISMCTSAgent {
     }
 
     fn params(&self) -> Params {
-        Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: self.rollout }
+        Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: self.rollout, seat_draws: false }
     }
 }
 
@@ -108,6 +108,8 @@ pub(crate) struct Params {
     pub c: f64,
     pub margin_weight: f64,
     pub rollout: Rollout,
+    /// Step with `step_with_seat_draws` (cheaters with a known deck order).
+    pub seat_draws: bool,
 }
 
 /// Statistics of a root move (a card of the searcher's hand).
@@ -166,7 +168,11 @@ impl Tree {
 
     /// One ISMCTS iteration on a fresh determinization of `obs`.
     fn iterate(&mut self, obs: &BriscolaObs, p: Params) {
-        let mut env = env_from_obs(obs);
+        self.iterate_on(env_from_obs(obs), p);
+    }
+
+    /// One iteration on the given determinization.
+    fn iterate_on(&mut self, mut env: BriscolaEnv, p: Params) {
         let mut path = vec![ROOT];
         let mut node = ROOT;
 
@@ -202,18 +208,20 @@ impl Tree {
                 self.nodes.push(child);
                 let id = self.nodes.len() - 1;
                 self.nodes[node].children.push(id);
-                env.step(slot_of(&env.players[mover].hand, card));
+                let a = slot_of(&env.players[mover].hand, card);
+                step(&mut env, a, p);
                 path.push(id);
                 break;
             }
 
             let (child, _) = best.expect("a non-terminal node has an available move");
-            env.step(slot_of(&env.players[mover].hand, self.nodes[child].card));
+            let a = slot_of(&env.players[mover].hand, self.nodes[child].card);
+            step(&mut env, a, p);
             path.push(child);
             node = child;
         }
 
-        rollout(&mut env, p.rollout);
+        rollout(&mut env, p);
 
         // backpropagation, each node from its mover's point of view
         for id in path {
@@ -265,6 +273,56 @@ pub(crate) fn parallel_search(obs: &BriscolaObs, budget: Budget, threads: usize,
     merged
 }
 
+/// What a cheating searcher sees beyond its own observation (evaluation reference only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reveal {
+    /// The opponent's hand; the order of the unseen deck stays random.
+    Hand,
+    /// Everything: opponent's hand and deck order (perfect-information search).
+    All,
+}
+
+/// Cheating ISMCTS: same search, but determinizations come from the true state, so the
+/// hidden cards it is shown are always right. Upper reference for what knowing the
+/// opponent's hand (`Hand`) or the whole deal (`All`) is worth. Never a training agent.
+#[derive(Clone, Debug)]
+pub struct CheatAgent {
+    pub reveal: Reveal,
+    pub budget: Budget,
+    pub exploration_c: f64,
+    pub margin_weight: f64,
+}
+
+impl CheatAgent {
+    pub fn new(reveal: Reveal, budget: Budget) -> Self {
+        Self { reveal, budget, exploration_c: 0.7, margin_weight: 0.05 }
+    }
+
+    /// The move for the player to act in the true state `env`.
+    pub fn select(&self, env: &BriscolaEnv) -> BriscolaAction {
+        let hand = &env.players[env.current_player_id].hand;
+        if hand.len() <= 1 {
+            return BriscolaAction::Card0;
+        }
+        // simulate the draw rule of the real game: in evaluation games (`step_with_seat_draws`)
+        // each seat draws a fixed deck position, which a known deck order must respect
+        let p = Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: Rollout::Random, seat_draws: true };
+        let mut tree = Tree::new(env.current_player_id);
+        let mut clock = self.budget.start_at(Instant::now());
+        while clock.tick() {
+            let mut d = env.clone();
+            if self.reveal == Reveal::Hand && d.dealer.deck.len() > 1 {
+                crate::rng::shuffle(&mut d.dealer.deck[1..]); // deck[0], the face-up trump, is drawn last
+            }
+            tree.iterate_on(d, p);
+        }
+        match best_card(&tree.root_stats()) {
+            Some(card) => slot_of(hand, card),
+            None => BriscolaAction::Card0,
+        }
+    }
+}
+
 /// Most visited card; ties broken by mean reward, then mean margin.
 fn best_card(stats: &[CardStats]) -> Option<u8> {
     stats
@@ -284,16 +342,20 @@ fn slot_of(hand: &[BriscolaCard], card: u8) -> BriscolaAction {
     BriscolaAction::from_idx(idx)
 }
 
-fn rollout(env: &mut BriscolaEnv, policy: Rollout) {
+fn step(env: &mut BriscolaEnv, action: BriscolaAction, p: Params) {
+    if p.seat_draws { env.step_with_seat_draws(action) } else { env.step(action) }
+}
+
+fn rollout(env: &mut BriscolaEnv, p: Params) {
     while !env.done {
-        let action = match policy {
+        let action = match p.rollout {
             Rollout::Random => {
                 let n = env.players[env.current_player_id].hand.len();
                 BriscolaAction::from_idx(crate::rng::random_range(0..n))
             }
             Rollout::Bot => BotAgent::rule_action(env),
         };
-        env.step(action);
+        step(env, action, p);
     }
 }
 

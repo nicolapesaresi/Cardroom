@@ -7,7 +7,8 @@ use super::random::RandomAgent;
 use crate::agents::human::HumanAgent;
 
 pub const AVAILABLE: &str = "human, bot, random, mcts[:<budget>][:c=X][:t=N], \
-ismcts[:<budget>][:c=X][:mw=Y][:t=N], ismcts-bot[...same as ismcts]";
+ismcts[:<budget>][:c=X][:mw=Y][:t=N], ismcts-bot[...same as ismcts], net:<model.onnx>, \
+az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K]";
 
 /// Search settings parsed from a CLI spec such as `ismcts:10000:c=0.5:mw=0.01:t=4`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -16,18 +17,27 @@ struct SearchSpec {
     c: Option<f64>,
     mw: Option<f64>,
     threads: Option<usize>,
+    prior_evals: Option<u32>,
 }
 
 impl SearchSpec {
     /// Parses the `:`-separated parts after the agent kind: a budget (`N` iterations or
     /// `Nms`) and `key=value` settings. `allow_mw` rejects `mw` for agents without it.
     fn parse(parts: &[&str], allow_mw: bool) -> Result<Self, String> {
+        Self::parse_with(parts, allow_mw, false)
+    }
+
+    /// `allow_pe`: accept `pe=K` (AZ prior evaluations per node).
+    fn parse_with(parts: &[&str], allow_mw: bool, allow_pe: bool) -> Result<Self, String> {
         let mut spec = SearchSpec::default();
         for part in parts {
             match part.split_once('=') {
                 Some(("c", v)) => spec.c = Some(v.parse().map_err(|_| format!("bad c '{}'", v))?),
                 Some(("mw", v)) if allow_mw => {
                     spec.mw = Some(v.parse().map_err(|_| format!("bad mw '{}'", v))?)
+                }
+                Some(("pe", v)) if allow_pe => {
+                    spec.prior_evals = Some(v.parse().ok().filter(|&n| n > 0).ok_or(format!("bad pe '{}'", v))?)
                 }
                 Some(("t", v)) => {
                     spec.threads = Some(v.parse().ok().filter(|&n| n > 0).ok_or(format!("bad t '{}'", v))?)
@@ -57,6 +67,7 @@ impl SearchSpec {
         if let Some(c) = self.c { push(format!("c{}", c)); }
         if let Some(mw) = self.mw { push(format!("mw{}", mw)); }
         if let Some(t) = self.threads { push(format!("t{}", t)); }
+        if let Some(k) = self.prior_evals { push(format!("pe{}", k)); }
         out
     }
 }
@@ -100,9 +111,60 @@ pub fn try_make_agent(name: &str) -> Result<Box<dyn BriscolaAgent>, String> {
             if let Some(t) = spec.threads { a = a.with_threads(t); }
             Box::new(a)
         }
+        "net" => {
+            let path = rest.join(":");
+            if path.is_empty() {
+                return Err("net needs a model path: net:<model.onnx>".into());
+            }
+            Box::new(net_agent(&path)?)
+        }
+        "az" => {
+            let (path, opts) = rest.split_first().ok_or("az needs a model path: az:<model.onnx>[:options]")?;
+            let spec = SearchSpec::parse_with(opts, true, true)?;
+            if spec.threads.is_some() {
+                return Err("az takes no t= (one search thread)".into());
+            }
+            Box::new(az_agent(path, &spec)?)
+        }
         _ => return Err("unknown agent".into()),
     };
     Ok(agent)
+}
+
+/// `net:<path>`: greedy network agent (needs the `onnx` feature).
+#[cfg(feature = "onnx")]
+fn net_agent(path: &str) -> Result<super::net::NetAgent, String> {
+    let evaluator = crate::nn::onnx::OnnxEvaluator::load(path)?;
+    let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or(path);
+    Ok(super::net::NetAgent::new(format!("Net({})", stem), std::sync::Arc::new(evaluator)))
+}
+
+/// `az:<path>[:options]`: AZ-ISMCTS guided by the network.
+#[cfg(feature = "onnx")]
+fn az_agent(path: &str, spec: &SearchSpec) -> Result<super::az::AzAgent, String> {
+    use super::az::{AzAgent, AzParams};
+    let evaluator = crate::nn::onnx::OnnxEvaluator::load(path)?;
+    let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or(path);
+    let d = AzParams::default();
+    let params = AzParams {
+        c_puct: spec.c.map_or(d.c_puct, |c| c as f32),
+        margin_weight: spec.mw.map_or(d.margin_weight, |m| m as f32),
+        prior_evals: spec.prior_evals.unwrap_or(d.prior_evals),
+        ..d
+    };
+    let label = spec.label();
+    let name = if label.is_empty() { format!("AZ({})", stem) } else { format!("AZ({}){}", stem, label) };
+    Ok(AzAgent::new(name, std::sync::Arc::new(evaluator), spec.budget.unwrap_or(AzAgent::DEFAULT_BUDGET), params))
+}
+
+#[cfg(not(feature = "onnx"))]
+fn az_agent(_path: &str, _spec: &SearchSpec) -> Result<super::az::AzAgent, String> {
+    Err("network agents need the briscola crate built with the `onnx` feature".into())
+}
+
+#[cfg(not(feature = "onnx"))]
+fn net_agent(_path: &str) -> Result<super::net::NetAgent, String> {
+    Err("network agents need the briscola crate built with the `onnx` feature".into())
 }
 
 #[cfg(test)]
@@ -134,6 +196,11 @@ mod tests {
     #[case("ismcts:t=0")]
     #[case("ismcts:foo=1")]
     #[case("nope")]
+    #[case("net")]
+    #[case("net:/no/such/model.onnx")]
+    #[case("az")]
+    #[case("az:/no/such/model.onnx:200")]
+    #[case("ismcts:300:pe=2")]
     fn invalid_specs_are_rejected(#[case] spec: &str) {
         assert!(try_make_agent(spec).is_err());
     }
