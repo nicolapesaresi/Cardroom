@@ -20,4 +20,5 @@ cache-keys = [
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "../briscola/src/**/*.rs" },
+    { file = "../briscola/Cargo.toml" },
 ]

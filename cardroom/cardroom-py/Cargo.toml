@@ -10,6 +10,6 @@ name = "cardroom"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-briscola = { path = "../briscola" }
+briscola = { path = "../briscola", features = ["onnx"] }
 pyo3 = "0.30"
 numpy = "0.30"

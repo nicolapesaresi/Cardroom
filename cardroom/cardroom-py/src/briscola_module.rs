@@ -24,7 +24,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         .collect();
     m.add("NON_TRUMP_PERMUTATIONS", perms)?;
     m.add_class::<VecEnv>()?;
+    m.add_class::<Net>()?;
     m.add_function(wrap_pyfunction!(card_name, m)?)?;
+    m.add_function(wrap_pyfunction!(self_play, m)?)?;
+    m.add_function(wrap_pyfunction!(az_match, m)?)?;
+    m.add_function(wrap_pyfunction!(match_games, m)?)?;
     m.add_function(wrap_pyfunction!(permute_suits, m)?)?;
     Ok(())
 }
@@ -116,6 +120,227 @@ impl VecEnv {
     fn games_finished(&self) -> usize {
         self.games.games_finished()
     }
+}
+
+/// An ONNX network evaluated by the Rust inference code that the search and the
+/// `net:` agents use (so Python can check it against torch).
+#[pyclass(module = "cardroom.briscola")]
+struct Net {
+    evaluator: briscola::nn::onnx::OnnxEvaluator,
+}
+
+#[pymethods]
+impl Net {
+    #[new]
+    fn new(path: &str) -> PyResult<Self> {
+        let evaluator = briscola::nn::onnx::OnnxEvaluator::load(path).map_err(PyValueError::new_err)?;
+        Ok(Self { evaluator })
+    }
+
+    /// `obs [k, OBS_SIZE]` → `(action [k, 40], wdl [k, 3] probabilities, margin [k])`.
+    fn evaluate<'py>(&self, py: Python<'py>, obs: PyReadonlyArray2<'py, f32>) -> PyResult<Bound<'py, PyTuple>> {
+        use briscola::nn::Evaluator;
+        let o = obs.as_array();
+        if o.ncols() != OBS_SIZE {
+            return Err(PyValueError::new_err(format!("obs must have {} columns", OBS_SIZE)));
+        }
+        let flat: Vec<f32> = o.iter().copied().collect();
+        let k = o.nrows();
+        let evals = py.detach(|| if k == 0 { vec![] } else { self.evaluator.evaluate_batch(&flat) });
+        let action: Vec<f32> = evals.iter().flat_map(|e| e.action).collect();
+        let wdl: Vec<f32> = evals.iter().flat_map(|e| e.wdl).collect();
+        let margin: Vec<f32> = evals.iter().map(|e| e.margin).collect();
+        let action = PyArray1::from_vec(py, action).reshape([k, N_CARDS])?;
+        let wdl = PyArray1::from_vec(py, wdl).reshape([k, 3])?;
+        (action, wdl, PyArray1::from_vec(py, margin)).into_pyobject(py)
+    }
+}
+
+fn games_dict<'py>(py: Python<'py>, games: &[briscola::utils::az_games::GameSummary]) -> PyResult<Bound<'py, PyDict>> {
+    let g = PyDict::new(py);
+    g.set_item("game", PyArray1::from_vec(py, games.iter().map(|x| x.game as i64).collect()))?;
+    g.set_item("a_seat", PyArray1::from_vec(py, games.iter().map(|x| x.a_seat as i64).collect()))?;
+    g.set_item("points0", PyArray1::from_vec(py, games.iter().map(|x| x.points[0] as i64).collect()))?;
+    g.set_item("points1", PyArray1::from_vec(py, games.iter().map(|x| x.points[1] as i64).collect()))?;
+    g.set_item("full_searches", PyArray1::from_vec(py, games.iter().map(|x| x.full_searches as i64).collect()))?;
+    g.set_item("simulations", PyArray1::from_vec(py, games.iter().map(|x| x.simulations as i64).collect()))?;
+    Ok(g)
+}
+
+fn load_net(path: &str) -> PyResult<briscola::nn::onnx::OnnxEvaluator> {
+    briscola::nn::onnx::OnnxEvaluator::load(path).map_err(PyValueError::new_err)
+}
+
+/// AZ-ISMCTS self-play with the ONNX network at `model`, leaves batched across games
+/// (`batch` games in flight per thread). Returns `(samples, games)`:
+/// samples (full searches only): obs, legal, policy (root visits), outcome, margin,
+/// game, ply, net_value, root_value, net_best, search_best;
+/// games: game, a_seat, points0, points1, full_searches, simulations.
+#[pyfunction]
+#[pyo3(signature = (model, n_games, seed=0, full_sims=800, fast_sims=200, p_full=0.25, temp_plies=10,
+    temperature=1.0, c_puct=1.25, margin_weight=0.05, prior_evals=1, dirichlet_alpha=1.0, dirichlet_eps=0.25, batch=32))]
+#[allow(clippy::too_many_arguments)]
+fn self_play<'py>(
+    py: Python<'py>,
+    model: &str,
+    n_games: usize,
+    seed: u64,
+    full_sims: usize,
+    fast_sims: usize,
+    p_full: f64,
+    temp_plies: usize,
+    temperature: f32,
+    c_puct: f32,
+    margin_weight: f32,
+    prior_evals: u32,
+    dirichlet_alpha: f32,
+    dirichlet_eps: f32,
+    batch: usize,
+) -> PyResult<Bound<'py, PyTuple>> {
+    use briscola::agents::az::AzParams;
+    use briscola::utils::az_games::{AzConfig, self_play as run};
+    if prior_evals == 0 || batch == 0 || !(0.0..=1.0).contains(&p_full) {
+        return Err(PyValueError::new_err("need prior_evals >= 1, batch >= 1 and 0 <= p_full <= 1"));
+    }
+    let ev = load_net(model)?;
+    let cfg = AzConfig {
+        full_sims,
+        fast_sims,
+        p_full,
+        temp_plies,
+        temperature,
+        params: AzParams { c_puct, margin_weight, prior_evals, dirichlet_alpha, dirichlet_eps },
+    };
+    let (s, games) = py.detach(|| run(&ev, n_games, &cfg, batch, seed));
+    let k = s.len();
+    let d = PyDict::new(py);
+    d.set_item("obs", PyArray1::from_vec(py, s.obs).reshape([k, OBS_SIZE])?)?;
+    d.set_item("legal", PyArray1::from_vec(py, s.legal).reshape([k, N_CARDS])?)?;
+    d.set_item("policy", PyArray1::from_vec(py, s.policy).reshape([k, N_CARDS])?)?;
+    d.set_item("outcome", PyArray1::from_vec(py, s.outcome))?;
+    d.set_item("margin", PyArray1::from_vec(py, s.margin))?;
+    d.set_item("game", PyArray1::from_vec(py, s.game.into_iter().map(i64::from).collect()))?;
+    d.set_item("ply", PyArray1::from_vec(py, s.ply.into_iter().map(i64::from).collect()))?;
+    d.set_item("net_value", PyArray1::from_vec(py, s.net_value))?;
+    d.set_item("root_value", PyArray1::from_vec(py, s.root_value))?;
+    d.set_item("net_best", PyArray1::from_vec(py, s.net_best.into_iter().map(i64::from).collect()))?;
+    d.set_item("search_best", PyArray1::from_vec(py, s.search_best.into_iter().map(i64::from).collect()))?;
+    (d, games_dict(py, &games)?).into_pyobject(py)
+}
+
+/// Paired match: AZ-ISMCTS with `model` (player A, `sims` per move, no noise) against
+/// `opponent`, an agent spec (`"bot"`, `"ismcts:1000"`, `"net:x.onnx"`, ...), or against
+/// AZ with `opponent_model` (`opponent_sims`, `opponent_c_puct`, `opponent_prior_evals`
+/// default to A's; both networks batched). Returns
+/// the games dict (game, a_seat, points0, points1, ...); games 2k and 2k+1 share a deal.
+#[pyfunction]
+#[pyo3(signature = (model, rounds, opponent=None, opponent_model=None, sims=800, opponent_sims=None, seed=0,
+    c_puct=1.25, margin_weight=0.05, prior_evals=1, batch=32, opponent_c_puct=None, opponent_prior_evals=None))]
+#[allow(clippy::too_many_arguments)]
+fn az_match<'py>(
+    py: Python<'py>,
+    model: &str,
+    rounds: usize,
+    opponent: Option<&str>,
+    opponent_model: Option<&str>,
+    sims: usize,
+    opponent_sims: Option<usize>,
+    seed: u64,
+    c_puct: f32,
+    margin_weight: f32,
+    prior_evals: u32,
+    batch: usize,
+    opponent_c_puct: Option<f32>,
+    opponent_prior_evals: Option<u32>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use briscola::agents::az::AzParams;
+    use briscola::utils::az_games::{AzConfig, Player, play_games};
+    if prior_evals == 0 || batch == 0 || sims == 0 {
+        return Err(PyValueError::new_err("need sims, prior_evals and batch >= 1"));
+    }
+    let params = AzParams { c_puct, margin_weight, prior_evals, ..AzParams::default() };
+    let ev = load_net(model)?;
+    let a = Player::Az { ev: &ev, cfg: AzConfig::play(sims, params), record: false };
+    let games = match (opponent, opponent_model) {
+        (Some(spec), None) => {
+            let agent = try_make_agent(spec).map_err(PyValueError::new_err)?;
+            py.detach(|| play_games([a, Player::Agent(agent.as_ref())], 2 * rounds, true, batch, seed).1)
+        }
+        (None, Some(path)) => {
+            let ev_b = load_net(path)?;
+            let params_b = AzParams {
+                c_puct: opponent_c_puct.unwrap_or(c_puct),
+                prior_evals: opponent_prior_evals.unwrap_or(prior_evals).max(1),
+                ..params
+            };
+            let b = Player::Az { ev: &ev_b, cfg: AzConfig::play(opponent_sims.unwrap_or(sims), params_b), record: false };
+            py.detach(|| play_games([a, b], 2 * rounds, true, batch, seed).1)
+        }
+        _ => return Err(PyValueError::new_err("give exactly one of opponent (agent spec) or opponent_model (ONNX path)")),
+    };
+    games_dict(py, &games)
+}
+
+enum OwnedPlayer {
+    Az(briscola::nn::onnx::OnnxEvaluator, briscola::utils::az_games::AzConfig),
+    Agent(Box<dyn briscola::agents::generic::BriscolaAgent>),
+    Cheat(briscola::agents::ismcts::CheatAgent),
+}
+
+impl OwnedPlayer {
+    /// `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K]`, `cheat-hand:N`, `cheat-all:N`, or any agent spec.
+    fn parse(spec: &str) -> PyResult<Self> {
+        use briscola::agents::algorithms::budget::Budget;
+        use briscola::agents::az::AzParams;
+        use briscola::agents::ismcts::{CheatAgent, Reveal};
+        use briscola::utils::az_games::AzConfig;
+        let bad = |m: String| PyValueError::new_err(format!("{}: {}", spec, m));
+        let mut parts = spec.split(':');
+        match parts.next().unwrap_or_default() {
+            "az" => {
+                let path = parts.next().ok_or_else(|| bad("az needs a model path".into()))?;
+                let (mut sims, mut p) = (800usize, AzParams::default());
+                for part in parts {
+                    match part.split_once('=') {
+                        None => sims = part.parse().map_err(|_| bad(format!("bad sims '{}'", part)))?,
+                        Some(("c", v)) => p.c_puct = v.parse().map_err(|_| bad(format!("bad c '{}'", v)))?,
+                        Some(("mw", v)) => p.margin_weight = v.parse().map_err(|_| bad(format!("bad mw '{}'", v)))?,
+                        Some(("pe", v)) => p.prior_evals = v.parse::<u32>().map_err(|_| bad(format!("bad pe '{}'", v)))?.max(1),
+                        Some((k, _)) => return Err(bad(format!("unknown az option '{}'", k))),
+                    }
+                }
+                Ok(Self::Az(load_net(path)?, AzConfig::play(sims.max(1), p)))
+            }
+            kind @ ("cheat-hand" | "cheat-all") => {
+                let n: usize = parts.next().unwrap_or("30000").parse().map_err(|_| bad("bad budget".into()))?;
+                let reveal = if kind == "cheat-hand" { Reveal::Hand } else { Reveal::All };
+                Ok(Self::Cheat(CheatAgent::new(reveal, Budget::Iterations(n.max(1)))))
+            }
+            _ => Ok(Self::Agent(try_make_agent(spec).map_err(PyValueError::new_err)?)),
+        }
+    }
+
+    fn player(&self) -> briscola::utils::az_games::Player<'_> {
+        use briscola::utils::az_games::Player;
+        match self {
+            Self::Az(ev, cfg) => Player::Az { ev, cfg: *cfg, record: false },
+            Self::Agent(a) => Player::Agent(a.as_ref()),
+            Self::Cheat(c) => Player::Cheat(c),
+        }
+    }
+}
+
+/// Paired match between any two players: `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K]`,
+/// `cheat-hand:N` / `cheat-all:N` (ISMCTS that sees the opponent's hand / the whole
+/// deal: evaluation references only), or any agent spec. Games 2k and 2k+1 share a
+/// deal with seats swapped; AZ leaves are batched across games. Returns the games dict.
+#[pyfunction]
+#[pyo3(signature = (a, b, rounds, seed=0, batch=32))]
+fn match_games<'py>(py: Python<'py>, a: &str, b: &str, rounds: usize, seed: u64, batch: usize) -> PyResult<Bound<'py, PyDict>> {
+    use briscola::utils::az_games::play_games;
+    let (pa, pb) = (OwnedPlayer::parse(a)?, OwnedPlayer::parse(b)?);
+    let games = py.detach(|| play_games([pa.player(), pb.player()], 2 * rounds, true, batch.max(1), seed).1);
+    games_dict(py, &games)
 }
 
 /// Human-readable name of a canonical card id, e.g. `"A trump"`, `"3 s1"`.
