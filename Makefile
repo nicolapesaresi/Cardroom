@@ -20,7 +20,7 @@ play: import
 	godot --path $(CARDROOM_GODOT_ROOT)
 CARDROOM_PYTHON_ROOT := ./cardroom-python
 
-# build the Rust python bindings (briscola_rs) into the python env
+# build the Rust python bindings (module `cardroom`) and install the python env
 python:
 	cd $(CARDROOM_PYTHON_ROOT) && uv sync --all-groups
 
@@ -28,3 +28,17 @@ python:
 test: python
 	cd $(CARDROOM_RUST_ROOT) && cargo test --release
 	cd $(CARDROOM_PYTHON_ROOT) && uv run pytest -q
+
+# live training dashboards for every run under runs/ (http://localhost:6006)
+tensorboard:
+	cd $(CARDROOM_PYTHON_ROOT) && uv run tensorboard --logdir ../runs --port 6006
+
+# compare runs: make report RUNS="runs/dmc_*"
+RUNS ?= runs/*
+report:
+	cd $(CARDROOM_PYTHON_ROOT) && uv run python -m briscola.eval.report $(addprefix ../,$(wildcard $(RUNS))) --plot ../runs/report.png
+
+# path of the ONNX Runtime library for Rust tools using `net:`/`az:` agents:
+#   export ORT_DYLIB_PATH=$(make -s ort-path)
+ort-path:
+	@cd $(CARDROOM_PYTHON_ROOT) && uv run --no-sync python -c "from briscola import ort_dylib_path; print(ort_dylib_path())"

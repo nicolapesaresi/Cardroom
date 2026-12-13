@@ -10,6 +10,10 @@ dependencies = [
     "scipy>=1.13",
     "numpy>=2",
     "cardroom",
+    "torch>=2.15.0",
+    "tensorboard>=2.22.0",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
 ]
 
 [dependency-groups]
@@ -26,3 +30,7 @@ package = false
 
 [tool.uv.sources]
 cardroom = { path = "../cardroom/cardroom-py" }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
