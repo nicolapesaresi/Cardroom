@@ -86,6 +86,11 @@ func _make_agent_node(agent_name: String, player: int) -> Node:
 			var node := ISMCTSAgentNode.new()
 			node.configure(s.use_time, s.time_ms, s.iterations, s.bot_rollout, s.exploration, s.threads)
 			return node
+		GameConfig.AZ, GameConfig.DMC:
+			var node := SpecAgentNode.new()
+			var err: String = node.configure(GameConfig.network_spec(player))
+			assert(err == "", err)  # the menu checks this before starting
+			return node
 		_:
 			return null
 

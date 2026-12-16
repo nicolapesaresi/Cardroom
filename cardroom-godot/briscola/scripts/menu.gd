@@ -7,9 +7,13 @@ extends Control
 @onready var p1_option: OptionButton = $CenterContainer/VBoxContainer/P1HBox/P1Option
 @onready var start_button: Button = $CenterContainer/VBoxContainer/StartButton
 
-# Per player: the ISMCTS settings panel and its input controls.
+# Per player: the ISMCTS / AlphaZero settings panels and their input controls.
 var ismcts_panels: Array = [null, null]
 var ismcts_controls: Array = [{}, {}]
+var az_panels: Array = [null, null]
+var az_controls: Array = [{}, {}]
+# Why the game could not start (e.g. a network agent failed to load).
+var error_label: Label
 
 
 func _ready() -> void:
@@ -24,6 +28,16 @@ func _ready() -> void:
 		vbox.add_child(panel)
 		vbox.move_child(panel, [p0_hbox, p1_hbox][p].get_index() + 1)
 		ismcts_panels[p] = panel
+		var az_panel := _build_az_panel(p)
+		vbox.add_child(az_panel)
+		vbox.move_child(az_panel, panel.get_index() + 1)
+		az_panels[p] = az_panel
+	error_label = Label.new()
+	error_label.modulate = Color(1, 0.45, 0.45)
+	error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	error_label.custom_minimum_size.x = 480
+	error_label.visible = false
+	vbox.add_child(error_label)
 	p0_option.item_selected.connect(func(_i): _update_panels())
 	p1_option.item_selected.connect(func(_i): _update_panels())
 	_update_panels()
@@ -44,6 +58,24 @@ func _on_start_pressed() -> void:
 			"exploration": c.exploration.value,
 			"threads": int(c.threads.value),
 		}
+		var a: Dictionary = az_controls[p]
+		GameConfig.az_settings[p] = {
+			"simulations": int(a.simulations.value),
+			"belief": a.belief.button_pressed,
+			"keyed": a.keyed.button_pressed,
+		}
+	# network agents: load the models now, so a missing model or ONNX Runtime shows here
+	for p in 2:
+		var spec := GameConfig.network_spec(p)
+		if spec == "":
+			continue
+		var node := SpecAgentNode.new()
+		var err: String = node.configure(spec)
+		node.free()
+		if err != "":
+			error_label.text = "Player %d (%s) can't start: %s" % [p + 1, GameConfig.AGENTS[[p0_option.selected, p1_option.selected][p]], err]
+			error_label.visible = true
+			return
 	get_tree().change_scene_to_file("res://briscola/scenes/game.tscn")
 
 
@@ -51,6 +83,8 @@ func _update_panels() -> void:
 	var selected := [p0_option.selected, p1_option.selected]
 	for p in 2:
 		ismcts_panels[p].visible = GameConfig.AGENTS[selected[p]] == GameConfig.ISMCTS
+		az_panels[p].visible = GameConfig.AGENTS[selected[p]] == GameConfig.AZ
+	error_label.visible = false
 
 
 ## Settings grid shown under a player's agent selector when ISMCTS is chosen.
@@ -95,6 +129,30 @@ func _build_ismcts_panel(player: int) -> Control:
 		"budget": budget, "time_ms": time_ms, "iterations": iterations,
 		"rollout": rollout, "exploration": exploration, "threads": threads,
 	}
+	return margin
+
+
+## Settings grid shown under a player's agent selector when AlphaZero is chosen.
+func _build_az_panel(player: int) -> Control:
+	var s: Dictionary = GameConfig.az_settings[player]
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 120)  # align under the option button
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	margin.add_child(grid)
+
+	var simulations := _spin(1, 20000, 100, s.simulations, "")
+	var belief := CheckBox.new()
+	belief.button_pressed = s.belief
+	var keyed := CheckBox.new()
+	keyed.button_pressed = s.keyed
+
+	_row(grid, "Simulations", simulations, "Network-guided search simulations per move (800: the evaluated strength; more is not stronger).")
+	_row(grid, "Beliefs", belief, "Guess the opponent's hand from the play with a belief network, instead of uniformly.")
+	_row(grid, "Keyed", keyed, "Model the opponent's choices separately for each hand it may hold.")
+
+	az_controls[player] = {"simulations": simulations, "belief": belief, "keyed": keyed}
 	return margin
 
 

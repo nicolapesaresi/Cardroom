@@ -5,7 +5,8 @@ use briscola::agents::mcts::MCTSAgent;
 use briscola::agents::ismcts::{ISMCTSAgent, Rollout};
 use briscola::agents::algorithms::budget::Budget;
 use std::time::Duration;
-use briscola::agents::generic::BriscolaAgent;
+use briscola::agents::BriscolaAgent;
+use briscola::agents::spec::try_make_agent;
 use crate::briscola_game::BriscolaEnvNode;
 
 #[derive(GodotClass)]
@@ -112,5 +113,48 @@ impl ISMCTSAgentNode {
     #[func]
     fn select_action(&self, env: Gd<BriscolaEnvNode>) -> i32 {
         self.inner.select_action(env.bind().inner.get_obs()).idx() as i32
+    }
+}
+
+/// Any agent built from a spec name (`agents::spec`), e.g. the network agents
+/// `az:<model.onnx>:800:mw=0.5:belief=<model.onnx>:keyed` or `net:<model.onnx>`. Model
+/// paths must be absolute file paths (`ProjectSettings.globalize_path`). The search runs on
+/// the main thread.
+#[derive(GodotClass)]
+#[class(base=Node)]
+pub struct SpecAgentNode {
+    inner: Option<Box<dyn BriscolaAgent>>,
+    base: Base<Node>,
+}
+
+#[godot_api]
+impl INode for SpecAgentNode {
+    fn init(base: Base<Node>) -> Self {
+        Self { inner: None, base }
+    }
+}
+
+#[godot_api]
+impl SpecAgentNode {
+    /// Builds the agent; returns "" on success, else the error (bad spec, missing model,
+    /// ONNX Runtime not found).
+    #[func]
+    fn configure(&mut self, spec: GString) -> GString {
+        match try_make_agent(&spec.to_string()) {
+            Ok(agent) => {
+                self.inner = Some(agent);
+                GString::new()
+            }
+            Err(e) => {
+                self.inner = None;
+                GString::from(e.as_str())
+            }
+        }
+    }
+
+    #[func]
+    fn select_action(&self, env: Gd<BriscolaEnvNode>) -> i32 {
+        let agent = self.inner.as_ref().expect("SpecAgentNode used before a successful configure");
+        agent.select_action(env.bind().inner.get_obs()).idx() as i32
     }
 }
