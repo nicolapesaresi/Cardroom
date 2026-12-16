@@ -1,4 +1,4 @@
-use crate::agents::generic::BriscolaAgent;
+use crate::agents::BriscolaAgent;
 use crate::env::env::{BriscolaEnv, BriscolaResult};
 use indicatif::{ProgressBar, ProgressStyle};
 

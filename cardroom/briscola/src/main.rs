@@ -1,4 +1,4 @@
-use briscola::agents::generic::BriscolaAgent;
+use briscola::agents::BriscolaAgent;
 use briscola::agents::human::HumanAgent;
 use briscola::agents::mcts::MCTSAgent;
 use briscola::env::env::BriscolaEnv;

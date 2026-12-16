@@ -1,6 +1,6 @@
 //! Grades an agent's endgame play (last three tricks) against exact minimax.
 //!   cargo run --release --example endgame_eval -- <agent> [n_endgames] [--csv] [--threads N] [--seed N]
-use briscola::agents::utils::make_agent;
+use briscola::agents::spec::make_agent;
 use briscola::utils::endgame::evaluate_n_endgames;
 use briscola::utils::cli::{flag, init_seed, init_threads, positional};
 

@@ -17,7 +17,7 @@
 //! (uniformly random) order they already had.
 
 use crate::env::cards::BriscolaCard;
-use crate::env::encoding::{N_CARDS, canonical_id};
+use crate::env::encoding::{N_CARDS, canonical_id, encode};
 use crate::env::env::{BriscolaEnv, BriscolaObs};
 use crate::env::utils::env_from_obs;
 
@@ -133,6 +133,12 @@ impl HandSampler {
         env.dealer.deck.extend(rest);
         env
     }
+}
+
+/// The hand sampler for one move: the model's beliefs for the root observation.
+pub fn root_sampler(obs: &BriscolaObs, model: &dyn BeliefModel, eps: f64) -> HandSampler {
+    let probs = model.beliefs(&encode(obs)).pop().expect("one observation in, one belief out");
+    HandSampler::new(obs, &probs, eps)
 }
 
 /// Oracle beliefs for the player to move in the *true* state `env` (evaluation only: it
@@ -292,7 +298,7 @@ mod tests {
     #[test]
     fn agents_with_beliefs_play_legal_games() {
         use crate::agents::az::{AzAgent, AzParams};
-        use crate::agents::generic::BriscolaAgent;
+        use crate::agents::BriscolaAgent;
         use crate::agents::ismcts::ISMCTSAgent;
         use crate::agents::algorithms::budget::Budget;
         use std::sync::Arc;
@@ -311,14 +317,14 @@ mod tests {
                 ISMCTSAgent::new("i2".into(), Budget::Iterations(100))
                     .with_belief(Arc::new(Flat), 0.1)
                     .with_threads(2)
-                    .with_info(crate::agents::infoset::InfoModel { keyed: true }),
+                    .with_info(crate::agents::algorithms::infoset::InfoModel { keyed: true }),
             ),
             Box::new(
                 AzAgent::new(
                     "a2".into(),
                     Arc::new(Uniform),
                     Budget::Iterations(50),
-                    AzParams { info: crate::agents::infoset::InfoModel { keyed: true }, ..AzParams::default() },
+                    AzParams { info: crate::agents::algorithms::infoset::InfoModel { keyed: true }, ..AzParams::default() },
                 )
                 .with_belief(Arc::new(Flat), 0.1),
             ),

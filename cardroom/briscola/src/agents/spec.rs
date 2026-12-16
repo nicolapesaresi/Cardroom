@@ -1,6 +1,7 @@
 use super::algorithms::budget::Budget;
+use super::belief::DEFAULT_BELIEF_EPS;
 use super::bot::BotAgent;
-use super::generic::BriscolaAgent;
+use super::BriscolaAgent;
 use super::ismcts::{ISMCTSAgent, Rollout};
 use super::mcts::MCTSAgent;
 use super::random::RandomAgent;
@@ -9,9 +10,6 @@ use crate::agents::human::HumanAgent;
 pub const AVAILABLE: &str = "human, bot, random, mcts[:<budget>][:c=X][:t=N], \
 ismcts[:<budget>][:c=X][:mw=Y][:t=N][:belief=<model.onnx>][:be=E][:keyed], ismcts-bot[...same as ismcts], \
 net:<model.onnx>, az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:keyed]";
-
-/// Default weight of the uniform hand mixed into belief-weighted determinization.
-pub const DEFAULT_BELIEF_EPS: f64 = 0.1;
 
 /// Search settings parsed from a CLI spec such as `ismcts:10000:c=0.5:mw=0.01:t=4`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,8 +22,8 @@ struct SearchSpec {
     /// Belief model (ONNX with a `belief` output) and the uniform-hand weight.
     belief: Option<String>,
     belief_eps: Option<f64>,
-    /// `keyed`: opponent modelling (`agents::infoset`).
-    info: super::infoset::InfoModel,
+    /// `keyed`: opponent modelling (`algorithms::infoset`).
+    info: super::algorithms::infoset::InfoModel,
 }
 
 impl SearchSpec {

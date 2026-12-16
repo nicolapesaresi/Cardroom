@@ -25,5 +25,9 @@ name = "net_latency"
 required-features = ["onnx"]
 
 [[example]]
+name = "move_latency"
+required-features = ["onnx"]
+
+[[example]]
 name = "az_throughput"
 required-features = ["onnx", "parallel"]

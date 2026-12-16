@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use crate::agents::generic::BriscolaAgent;
+use crate::agents::BriscolaAgent;
 use crate::env::cards::BriscolaCard;
 use crate::env::dealer::BriscolaDealer;
 use crate::env::encoding::{self, N_CARDS};
@@ -294,7 +294,7 @@ impl VecGames {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::utils::try_make_agent;
+    use crate::agents::spec::try_make_agent;
     use crate::env::encoding::OBS_SIZE;
 
     /// Plays every pending game with its first legal card until all games end.

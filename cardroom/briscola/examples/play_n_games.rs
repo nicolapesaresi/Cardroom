@@ -1,4 +1,4 @@
-use briscola::agents::utils::make_agent;
+use briscola::agents::spec::make_agent;
 use briscola::utils::playing::play_n_games;
 
 const DEFAULT_N_GAMES: usize = 100;

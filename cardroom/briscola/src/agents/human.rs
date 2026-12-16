@@ -1,6 +1,6 @@
 use std::io;
 use std::io::Write;
-use super::generic::BriscolaAgent;
+use super::BriscolaAgent;
 use crate::env::env::BriscolaObs;
 use crate::env::player::BriscolaAction;
 use crate::env::utils::env_from_obs;

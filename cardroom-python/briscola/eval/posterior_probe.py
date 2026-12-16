@@ -1,7 +1,7 @@
 """Belief "C" probe: how much of the opponent's hand can be inferred at best?
 
 The exact posterior over the opponent's hand under our own policy network (Rust
-`agents::posterior`) is compared with uniform and the learned belief net B on the same
+`agents::belief::posterior`) is compared with uniform and the learned belief net B on the same
 positions: games of an AZ agent against itself, every decision while the deck is not
 empty. C is evaluation only (thousands of network calls per opponent move).
 

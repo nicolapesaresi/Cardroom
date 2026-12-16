@@ -3,7 +3,7 @@
 #![allow(unused_imports)]
 
 use briscola::agents::bot::BotAgent;
-use briscola::agents::generic::BriscolaAgent;
+use briscola::agents::BriscolaAgent;
 use briscola::agents::human::HumanAgent;
 use briscola::agents::mcts::MCTSAgent;
 use briscola::agents::random::RandomAgent;

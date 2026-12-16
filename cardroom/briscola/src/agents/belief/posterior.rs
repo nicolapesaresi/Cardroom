@@ -74,7 +74,7 @@ impl PolicyFilter {
         for c in env.dealer.deck.iter().chain(env.players.iter().flat_map(|p| p.hand.iter())) {
             cards[canonical_id(c, trump) as usize] = *c;
         }
-        let held = crate::agents::infoset::mask(env.players[me].hand.iter().map(|c| canonical_id(c, trump)));
+        let held = crate::agents::algorithms::infoset::mask(env.players[me].hand.iter().map(|c| canonical_id(c, trump)));
         let face_up = 1u64 << canonical_id(&env.dealer.deck[0], trump);
         let pool: Vec<u8> = bits(!(held | face_up) & ((1u64 << N_CARDS) - 1)).collect();
         let mut states = HashMap::new();
@@ -143,9 +143,9 @@ impl PolicyFilter {
             return;
         }
         let trump = env.dealer.briscola;
-        let mine = crate::agents::infoset::mask(env.players[self.me].hand.iter().map(|c| canonical_id(c, trump)));
+        let mine = crate::agents::algorithms::infoset::mask(env.players[self.me].hand.iter().map(|c| canonical_id(c, trump)));
         self.held |= mine;
-        let played = crate::agents::infoset::mask(env.played_cards_history.iter().map(|c| canonical_id(c, trump)));
+        let played = crate::agents::algorithms::infoset::mask(env.played_cards_history.iter().map(|c| canonical_id(c, trump)));
         let face_up = 1u64 << canonical_id(&env.dealer.deck[0], trump);
         let pool = !(self.held | played | face_up) & ((1u64 << N_CARDS) - 1);
         let mut next: HashMap<u64, Vec<f64>> = HashMap::new();
@@ -194,7 +194,7 @@ pub struct ProbeRow {
 /// while the deck is not empty, records the mover's beliefs about the opponent's hand:
 /// uniform, the belief model (if any) and the policy posterior for each emission model.
 pub fn probe(
-    agent: &dyn crate::agents::generic::BriscolaAgent,
+    agent: &dyn crate::agents::BriscolaAgent,
     net: &dyn Evaluator,
     belief: Option<&dyn crate::agents::belief::BeliefModel>,
     models: &[Emission],
@@ -212,7 +212,7 @@ pub fn probe(
 }
 
 fn probe_game(
-    agent: &dyn crate::agents::generic::BriscolaAgent,
+    agent: &dyn crate::agents::BriscolaAgent,
     net: &dyn Evaluator,
     belief: Option<&dyn crate::agents::belief::BeliefModel>,
     models: &[Emission],
@@ -226,11 +226,11 @@ fn probe_game(
         let obs = env.get_obs();
         if obs.briscola_spy.is_some() {
             let id = |c: &BriscolaCard| canonical_id(c, trump);
-            let known = crate::agents::infoset::mask(
+            let known = crate::agents::algorithms::infoset::mask(
                 obs.played_cards_history.iter().chain(&obs.player.hand).chain(obs.briscola_spy.iter()).map(id),
             );
             let unseen = !known & ((1u64 << N_CARDS) - 1);
-            let truth = crate::agents::infoset::mask(env.players[1 - me].hand.iter().map(id));
+            let truth = crate::agents::algorithms::infoset::mask(env.players[1 - me].hand.iter().map(id));
             let k = truth.count_ones() as f32 / unseen.count_ones() as f32;
             let mut probs = vec![std::array::from_fn(|c| if unseen >> c & 1 == 1 { k } else { 0.0 })];
             if let Some(b) = belief {
@@ -287,7 +287,7 @@ mod tests {
     }
 
     fn id_mask(env: &BriscolaEnv, cards: &[BriscolaCard]) -> u64 {
-        crate::agents::infoset::mask(cards.iter().map(|c| canonical_id(c, env.dealer.briscola)))
+        crate::agents::algorithms::infoset::mask(cards.iter().map(|c| canonical_id(c, env.dealer.briscola)))
     }
 
     /// Plays a game with `net` choosing the opponent's (seat 1) moves and seat 0 playing

@@ -24,7 +24,7 @@ fn main() {
     let mcts100 = MCTSAgent::new("mcts100".to_string(), 100);
     let mcts1k = MCTSAgent::new("mcts1k".to_string(), 1000);
 
-    let agents: Vec<Box<dyn briscola::agents::generic::BriscolaAgent>> = vec![
+    let agents: Vec<Box<dyn briscola::agents::BriscolaAgent>> = vec![
         Box::new(mcts100), // P0
         Box::new(mcts1k), // P1
     ];

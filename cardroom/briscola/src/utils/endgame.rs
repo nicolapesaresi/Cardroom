@@ -9,7 +9,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 
 use crate::agents::algorithms::minimax::{action_values, minimax};
 use crate::agents::bot::BotAgent;
-use crate::agents::generic::BriscolaAgent;
+use crate::agents::BriscolaAgent;
 use crate::env::env::BriscolaEnv;
 use crate::utils::par::par_map;
 

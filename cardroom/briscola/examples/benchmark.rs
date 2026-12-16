@@ -1,6 +1,6 @@
 //! Paired-deal benchmark between two agents.
 //!   cargo run --release --example benchmark -- <agent0> <agent1> [n_rounds] [--csv] [--threads N] [--seed N]
-use briscola::agents::utils::make_agent;
+use briscola::agents::spec::make_agent;
 use briscola::utils::benchmark::benchmark_n_games;
 use briscola::utils::cli::{flag, init_seed, init_threads, positional};
 

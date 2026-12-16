@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use briscola::agents::algorithms::budget::Budget;
-use briscola::agents::az::{AzParams, search};
+use briscola::agents::algorithms::az::{AzParams, search};
 use briscola::env::env::BriscolaEnv;
 use briscola::nn::Evaluator;
 use briscola::nn::onnx::OnnxEvaluator;

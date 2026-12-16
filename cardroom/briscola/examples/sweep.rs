@@ -19,7 +19,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
-use briscola::agents::utils::try_make_agent;
+use briscola::agents::spec::try_make_agent;
 use briscola::rng;
 use briscola::utils::benchmark::{BenchmarkSummary, play_rounds};
 use briscola::utils::cli::{flag, init_threads, option_value};

@@ -17,10 +17,10 @@
 use std::collections::VecDeque;
 
 use crate::agents::algorithms::budget::Budget;
-use crate::agents::az::{AzParams, Search, SearchResult};
+use crate::agents::algorithms::az::{AzParams, Search, SearchResult};
 use crate::agents::belief::BeliefModel;
-use crate::agents::generic::BriscolaAgent;
-use crate::agents::ismcts::CheatAgent;
+use crate::agents::BriscolaAgent;
+use crate::agents::cheat::CheatAgent;
 use crate::env::dealer::BriscolaDealer;
 use crate::env::encoding::{N_CARDS, OBS_SIZE, action_for, canonical_id, encode, legal_mask};
 use crate::env::env::BriscolaEnv;
@@ -218,7 +218,7 @@ impl<'a> Games<'a> {
                                 search = search.with_sampler(crate::agents::belief::HandSampler::new(&obs, &probs, 0.0));
                             } else if let Some((model, eps)) = belief {
                                 // one belief evaluation per move, at the root (not batched)
-                                search = search.with_sampler(crate::agents::ismcts::root_sampler(&obs, model, eps));
+                                search = search.with_sampler(crate::agents::belief::root_sampler(&obs, model, eps));
                             }
                             slot.search = Some((search, full));
                         }
@@ -495,7 +495,8 @@ mod tests {
 
     #[test]
     fn cheaters_beat_their_honest_counterpart() {
-        use crate::agents::ismcts::{ISMCTSAgent, Reveal};
+        use crate::agents::cheat::Reveal;
+        use crate::agents::ismcts::ISMCTSAgent;
         let budget = Budget::Iterations(300);
         let honest = ISMCTSAgent::new("i".into(), budget);
         let score = |reveal| {

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::generic::BriscolaAgent;
+use super::BriscolaAgent;
 use crate::env::encoding::{action_for, encode, legal_mask};
 use crate::env::env::BriscolaObs;
 use crate::env::player::BriscolaAction;

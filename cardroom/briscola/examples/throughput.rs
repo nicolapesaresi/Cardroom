@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use briscola::agents::algorithms::budget::Budget;
-use briscola::agents::generic::BriscolaAgent;
+use briscola::agents::BriscolaAgent;
 use briscola::agents::ismcts::ISMCTSAgent;
 use briscola::env::env::BriscolaEnv;
 use briscola::rng;

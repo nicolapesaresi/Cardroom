@@ -1,14 +1,31 @@
-pub mod generic;
-pub mod human;
-pub mod random;
-pub mod bot;
-pub mod mcts;
-pub mod utils;
-pub mod algorithms;
-pub mod ismcts;
+//! Who plays the game: one file per agent, plus what agents are built from.
+//!
+//! - Agents (each implements [`BriscolaAgent`]): `human`, `random`, `bot`, `mcts`,
+//!   `ismcts`, `cheat` (evaluation only), `net`, `az`.
+//! - `spec`: builds agents from CLI names (`az:<model.onnx>:800:keyed`, ...).
+//! - `algorithms`: the searches behind the agents (MCTS, ISMCTS, AZ-ISMCTS, minimax,
+//!   budgets, opponent modelling).
+//! - `belief`: beliefs about the opponent's hidden cards.
 
-pub mod net;
-pub mod az;
+use crate::env::env::BriscolaObs;
+use crate::env::player::BriscolaAction;
+
+pub mod algorithms;
 pub mod belief;
-pub mod infoset;
-pub mod posterior;
+pub mod spec;
+
+pub mod az;
+pub mod bot;
+pub mod cheat;
+pub mod human;
+pub mod ismcts;
+pub mod mcts;
+pub mod net;
+pub mod random;
+
+/// `Send + Sync` so agents can be shared across rayon worker threads
+/// (parallel benchmarks and endgame evaluation).
+pub trait BriscolaAgent: Send + Sync {
+    fn select_action(&self, obs: BriscolaObs) -> BriscolaAction;
+    fn name(&self) -> &str;
+}

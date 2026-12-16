@@ -7,7 +7,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
-use briscola::agents::utils::try_make_agent;
+use briscola::agents::spec::try_make_agent;
 use briscola::env::encoding::{self, N_CARDS, OBS_SIZE};
 use briscola::utils::vec_games::VecGames;
 
@@ -315,8 +315,8 @@ fn az_match<'py>(
 
 enum OwnedPlayer {
     Az(briscola::nn::onnx::OnnxEvaluator, briscola::utils::az_games::AzConfig, Option<(briscola::nn::onnx::OnnxEvaluator, f64)>),
-    Agent(Box<dyn briscola::agents::generic::BriscolaAgent>),
-    Cheat(briscola::agents::ismcts::CheatAgent),
+    Agent(Box<dyn briscola::agents::BriscolaAgent>),
+    Cheat(briscola::agents::cheat::CheatAgent),
 }
 
 impl OwnedPlayer {
@@ -325,7 +325,7 @@ impl OwnedPlayer {
     fn parse(spec: &str) -> PyResult<Self> {
         use briscola::agents::algorithms::budget::Budget;
         use briscola::agents::az::AzParams;
-        use briscola::agents::ismcts::{CheatAgent, Reveal};
+        use briscola::agents::cheat::{CheatAgent, Reveal};
         use briscola::utils::az_games::AzConfig;
         let bad = |m: String| PyValueError::new_err(format!("{}: {}", spec, m));
         let mut parts = spec.split(':');
@@ -358,7 +358,7 @@ impl OwnedPlayer {
                 let belief = belief
                     .map(|b| briscola::nn::onnx::OnnxEvaluator::load_belief(&b).map_err(PyValueError::new_err))
                     .transpose()?
-                    .map(|m| (m, eps.unwrap_or(briscola::agents::utils::DEFAULT_BELIEF_EPS)));
+                    .map(|m| (m, eps.unwrap_or(briscola::agents::belief::DEFAULT_BELIEF_EPS)));
                 if oracle.is_some() && belief.is_some() {
                     return Err(bad("oracle= and belief= exclude each other".into()));
                 }
@@ -419,7 +419,7 @@ fn posterior_probe<'py>(
     seed: u64,
     belief: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    use briscola::agents::posterior::{Emission, probe};
+    use briscola::agents::belief::posterior::{Emission, probe};
     let agent = try_make_agent(agent).map_err(PyValueError::new_err)?;
     let net = load_net(net)?;
     let belief = load_belief(belief, 0.0)?;

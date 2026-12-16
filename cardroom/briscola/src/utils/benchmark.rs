@@ -1,4 +1,4 @@
-use crate::agents::generic::BriscolaAgent;
+use crate::agents::BriscolaAgent;
 use crate::env::cards::{BriscolaCard, BriscolaSuit};
 use crate::env::dealer::BriscolaDealer;
 use crate::env::env::{BriscolaEnv, BriscolaResult};
@@ -531,7 +531,7 @@ mod tests {
     /// Same seed, same games: also with a root-parallel ISMCTS and a parallel pool.
     #[test]
     fn seeded_benchmarks_are_reproducible() {
-        use crate::agents::utils::make_agent;
+        use crate::agents::spec::make_agent;
         let run = |seed: u64| {
             let agents = vec![make_agent("ismcts:200:t=2"), make_agent("random")];
             crate::rng::scoped(seed, || {
