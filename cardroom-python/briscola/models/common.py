@@ -5,7 +5,9 @@ then GLOBAL_FEATURES). Output `Heads`:
   action  [B, 40]  one score per canonical card id (Q-values for DMC, policy logits for AZ);
                    illegal cards must be masked by the caller,
   value   [B, 3]   win / draw / loss logits,
-  margin  [B]      final point margin / 120.
+  margin  [B]      final point margin / 120,
+  belief  [B, 40]  (models built with `belief=True`, else None) logit that the card is in the
+                   opponent's hand; meaningful for unseen cards only (see `briscola.belief`).
 """
 from typing import NamedTuple
 
@@ -24,6 +26,7 @@ class Heads(NamedTuple):
     action: torch.Tensor
     value: torch.Tensor
     margin: torch.Tensor
+    belief: torch.Tensor | None = None
 
 
 def split_obs(obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

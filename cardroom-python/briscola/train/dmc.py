@@ -161,7 +161,7 @@ class DMCTrainer:
             obs, legal, action = self.augment(obs, legal, action, self.gen)
         with self.autocast():
             out = self.model(obs)
-        out = models.Heads(*(x.float() for x in out))
+        out = models.Heads(*(x.float() if x is not None else None for x in out))
         target = b["outcome"] + self.d["margin_weight"] * b["margin"] / 120.0
         q = out.action.gather(1, action[:, None]).squeeze(1)
         q_loss = F.mse_loss(q, target)

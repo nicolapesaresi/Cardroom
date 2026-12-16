@@ -9,7 +9,7 @@ from .common import CARD_FEATURES, GLOBAL_FEATURES, Heads, ResBlock, ValueHeads,
 
 
 class DeepSets(nn.Module):
-    def __init__(self, width: int = 128, phi_blocks: int = 2, rho_blocks: int = 2):
+    def __init__(self, width: int = 128, phi_blocks: int = 2, rho_blocks: int = 2, belief: bool = False):
         super().__init__()
         self.phi_in = nn.Linear(CARD_FEATURES + GLOBAL_FEATURES, width)
         self.phi = nn.Sequential(*[ResBlock(width, 2 * width) for _ in range(phi_blocks)])
@@ -17,6 +17,7 @@ class DeepSets(nn.Module):
         self.rho = nn.Sequential(*[ResBlock(width, 2 * width) for _ in range(rho_blocks)])
         self.action = nn.Sequential(nn.LayerNorm(2 * width), mlp([2 * width, width, 1]))
         self.heads = ValueHeads(width)
+        self.belief = nn.Sequential(nn.LayerNorm(2 * width), mlp([2 * width, width, 1])) if belief else None
 
     def forward(self, obs: torch.Tensor) -> Heads:
         cards, glob = split_obs(obs)
@@ -27,4 +28,5 @@ class DeepSets(nn.Module):
         ctx = self.rho(self.rho_in(pooled))  # [B, W]
         per_card = torch.cat([e, ctx.unsqueeze(1).expand(-1, n, -1)], dim=-1)
         value, margin = self.heads(ctx)
-        return Heads(self.action(per_card).squeeze(-1), value, margin)
+        belief = self.belief(per_card).squeeze(-1) if self.belief is not None else None
+        return Heads(self.action(per_card).squeeze(-1), value, margin, belief)

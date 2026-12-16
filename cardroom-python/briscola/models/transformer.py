@@ -8,7 +8,8 @@ from .common import CARD_FEATURES, GLOBAL_FEATURES, Heads, ValueHeads, split_obs
 
 
 class CardTransformer(nn.Module):
-    def __init__(self, width: int = 64, layers: int = 2, heads: int = 4, ff_mult: int = 4, dropout: float = 0.0):
+    def __init__(self, width: int = 64, layers: int = 2, heads: int = 4, ff_mult: int = 4, dropout: float = 0.0,
+                 belief: bool = False):
         super().__init__()
         self.card_in = nn.Linear(CARD_FEATURES, width)
         self.game_in = nn.Linear(GLOBAL_FEATURES, width)
@@ -19,10 +20,12 @@ class CardTransformer(nn.Module):
         self.norm = nn.LayerNorm(width)
         self.action = nn.Linear(width, 1)
         self.heads = ValueHeads(width)
+        self.belief = nn.Linear(width, 1) if belief else None  # per card token, like the action head
 
     def forward(self, obs: torch.Tensor) -> Heads:
         cards, glob = split_obs(obs)
         tokens = torch.cat([self.game_in(glob).unsqueeze(1), self.card_in(cards)], dim=1)
         h = self.norm(self.encoder(tokens))
         value, margin = self.heads(h[:, 0])
-        return Heads(self.action(h[:, 1:]).squeeze(-1), value, margin)
+        belief = self.belief(h[:, 1:]).squeeze(-1) if self.belief is not None else None
+        return Heads(self.action(h[:, 1:]).squeeze(-1), value, margin, belief)

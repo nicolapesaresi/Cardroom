@@ -8,6 +8,8 @@ amp = "none"
 
 [model]
 preset = "mlp_s"
+belief = false           # joint belief head on the trunk (A); trained with train.belief_weight
+init = ""                # warm start: checkpoint path (repo-relative), e.g. runs/x/checkpoints/best.pt
 
 [selfplay]
 games = 4000             # per generation
@@ -32,6 +34,7 @@ weight_decay = 1e-5
 grad_clip = 1.0
 value_weight = 1.0       # W/D/L cross-entropy
 margin_aux = 0.25        # margin regression (auxiliary)
+belief_weight = 0.0      # joint belief head loss (needs model.belief = true)
 augment = true
 max_generations = 100
 
@@ -46,3 +49,17 @@ raw = ["bot", "ismcts:1000"]   # the network alone (no search) vs these
 select = "bot"           # best checkpoint and stop rule follow AZ's score vs this
 patience = 10
 seed = 12345
+
+[belief]
+sampler = "none"         # opponent hands in self-play and AZ evaluation: none (uniform), net (B), head (A)
+eps = 0.1                # weight of the uniform hand mixed in
+max_ratio = 1.0          # net: sample from B only while its held-out BCE / uniform BCE is below this
+size_weight = 0.1        # belief loss: (Σ p − hidden)² penalty
+# net (B): trained every generation on the window, exported for the next generation
+init = ""                # warm start: a belief run's checkpoint (e.g. runs/belief_B_mw05/checkpoints/best.pt)
+preset = "transformer_s"  # reads the play far better than mlp_s (todo.md belief probe)
+net = {}
+lr = 3e-4
+weight_decay = 1e-5
+batch = 1024
+reuse = 4                # steps per generation = reuse · new samples / batch

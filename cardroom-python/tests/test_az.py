@@ -24,6 +24,13 @@ def test_self_play_samples_are_consistent_and_seeded(model_path):
     assert s["legal"][np.arange(k), s["search_best"]].all() and s["legal"][np.arange(k), s["net_best"]].all()
     assert np.all(np.diff(s["game"]) >= 0)
     assert np.all(s["outcome"] == np.sign(s["margin"]))
+    # belief labels: the opponent's true hand, among the cards known in its hand or unseen,
+    # and containing every card known to be in its hand
+    opp = s["opp_hand"]
+    loc = s["obs"][:, : br.N_CARDS * 50].reshape(k, br.N_CARDS, 50)[:, :, :5]  # my hand, opp known, face-up, unseen, played
+    assert opp.shape == (k, br.N_CARDS) and opp.dtype == bool and opp.sum(1).max() <= 3
+    assert np.all(loc[opp][:, [1, 3]].sum(1) == 1)
+    assert np.all(opp[loc[:, :, 1] == 1])
     s2, g2 = br.self_play(model_path, 12, seed=4, full_sims=30, fast_sims=8, batch=7)
     assert np.array_equal(g["points0"], g2["points0"])  # independent of batching
     assert np.array_equal(s["policy"], s2["policy"])
