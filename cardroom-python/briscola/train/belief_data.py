@@ -1,7 +1,7 @@
 """Self-play data for belief models: AZ self-play with a fixed network, saved with the
 opponent's true hand (`opp_hand`) as labels.
 
-    python -m briscola.train.belief_data --name mw005 --net runs/az_mlp_s_mw005/best_r2.onnx \
+    python -m briscola.train.belief_data --name mw005 --net models/briscola/az_mlp_s_mw005.onnx \
         [--games 100000] [--chunk 5000] [--set margin_weight=0.05]
 
 Self-play parameters default to the network's run config (`config.toml` [selfplay] next to

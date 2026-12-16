@@ -17,7 +17,7 @@ heldout_rows = 200000     # evaluated per check (random subset, fixed)
 [model]
 mode = "head"
 trunk = "runs/az_mlp_s_mw005/checkpoints/best.pt"   # head mode: AZ checkpoint (frozen)
-trunk_onnx = "runs/az_mlp_s_mw005/best_r2.onnx"     # head mode: checked to match the trunk
+trunk_onnx = "models/briscola/az_mlp_s_mw005.onnx"     # head mode: checked to match the trunk
 preset = "mlp_s"          # net mode
 net = {}                  # net mode: overrides of the preset, e.g. --set model.net.width=128
 

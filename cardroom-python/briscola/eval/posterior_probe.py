@@ -6,7 +6,7 @@ positions: games of an AZ agent against itself, every decision while the deck is
 empty. C is evaluation only (thousands of network calls per opponent move).
 
     uv run python -m briscola.eval.posterior_probe --name post_mw05 \\
-        --net runs/az_mlp_s_mw05/best_r2.onnx --belief runs/belief_B_mw05_tf/best.onnx
+        --net models/briscola/az_mlp_s_mw05.onnx --belief models/briscola/belief_B_mw05_tf.onnx
 
 Writes runs/<name>/metrics.json and results.md (BCE ratio to uniform by phase, ECE,
 true-card mass).
