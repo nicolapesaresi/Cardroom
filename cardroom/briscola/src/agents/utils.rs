@@ -7,8 +7,11 @@ use super::random::RandomAgent;
 use crate::agents::human::HumanAgent;
 
 pub const AVAILABLE: &str = "human, bot, random, mcts[:<budget>][:c=X][:t=N], \
-ismcts[:<budget>][:c=X][:mw=Y][:t=N], ismcts-bot[...same as ismcts], net:<model.onnx>, \
-az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K]";
+ismcts[:<budget>][:c=X][:mw=Y][:t=N][:belief=<model.onnx>][:be=E][:keyed][:two][:sharp], ismcts-bot[...same as ismcts], \
+net:<model.onnx>, az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:keyed][:two][:sharp]";
+
+/// Default weight of the uniform hand mixed into belief-weighted determinization.
+pub const DEFAULT_BELIEF_EPS: f64 = 0.1;
 
 /// Search settings parsed from a CLI spec such as `ismcts:10000:c=0.5:mw=0.01:t=4`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,6 +21,11 @@ struct SearchSpec {
     mw: Option<f64>,
     threads: Option<usize>,
     prior_evals: Option<u32>,
+    /// Belief model (ONNX with a `belief` output) and the uniform-hand weight.
+    belief: Option<String>,
+    belief_eps: Option<f64>,
+    /// `keyed` / `two`: opponent modelling (`agents::infoset`).
+    info: super::infoset::InfoModel,
 }
 
 impl SearchSpec {
@@ -39,10 +47,23 @@ impl SearchSpec {
                 Some(("pe", v)) if allow_pe => {
                     spec.prior_evals = Some(v.parse().ok().filter(|&n| n > 0).ok_or(format!("bad pe '{}'", v))?)
                 }
+                Some(("belief", v)) if allow_mw => {
+                    if v.is_empty() {
+                        return Err("belief needs a model path".into());
+                    }
+                    spec.belief = Some(v.to_string())
+                }
+                Some(("be", v)) if allow_mw => {
+                    spec.belief_eps =
+                        Some(v.parse().ok().filter(|e| (0.0..=1.0).contains(e)).ok_or(format!("bad be '{}'", v))?)
+                }
                 Some(("t", v)) => {
                     spec.threads = Some(v.parse().ok().filter(|&n| n > 0).ok_or(format!("bad t '{}'", v))?)
                 }
                 Some((k, _)) => return Err(format!("unknown setting '{}'", k)),
+                None if allow_mw && *part == "keyed" => spec.info.keyed = true,
+                None if allow_mw && *part == "two" => spec.info.two_sided = true,
+                None if allow_mw && *part == "sharp" => spec.info.sharp = true,
                 None if spec.budget.is_none() => {
                     spec.budget = Some(Budget::parse(part).ok_or(format!(
                         "bad budget '{}': use N (iterations) or Nms (milliseconds), N > 0",
@@ -51,6 +72,9 @@ impl SearchSpec {
                 }
                 None => return Err(format!("budget given twice ('{}')", part)),
             }
+        }
+        if spec.belief_eps.is_some() && spec.belief.is_none() {
+            return Err("be= needs belief=<model.onnx>".into());
         }
         Ok(spec)
     }
@@ -68,6 +92,14 @@ impl SearchSpec {
         if let Some(mw) = self.mw { push(format!("mw{}", mw)); }
         if let Some(t) = self.threads { push(format!("t{}", t)); }
         if let Some(k) = self.prior_evals { push(format!("pe{}", k)); }
+        if let Some(b) = &self.belief {
+            let stem = std::path::Path::new(b).file_stem().and_then(|s| s.to_str()).unwrap_or(b);
+            push(format!("belief({})", stem));
+        }
+        if let Some(e) = self.belief_eps { push(format!("be{}", e)); }
+        if self.info.keyed { push("keyed".into()); }
+        if self.info.two_sided { push("two".into()); }
+        if self.info.sharp { push("sharp".into()); }
         out
     }
 }
@@ -109,7 +141,10 @@ pub fn try_make_agent(name: &str) -> Result<Box<dyn BriscolaAgent>, String> {
             if let Some(c) = spec.c { a = a.with_exploration(c); }
             if let Some(mw) = spec.mw { a = a.with_margin_weight(mw); }
             if let Some(t) = spec.threads { a = a.with_threads(t); }
-            Box::new(a)
+            if let Some(path) = &spec.belief {
+                a = a.with_belief(belief_model(path)?, spec.belief_eps.unwrap_or(DEFAULT_BELIEF_EPS));
+            }
+            Box::new(a.with_info(spec.info))
         }
         "net" => {
             let path = rest.join(":");
@@ -150,11 +185,27 @@ fn az_agent(path: &str, spec: &SearchSpec) -> Result<super::az::AzAgent, String>
         c_puct: spec.c.map_or(d.c_puct, |c| c as f32),
         margin_weight: spec.mw.map_or(d.margin_weight, |m| m as f32),
         prior_evals: spec.prior_evals.unwrap_or(d.prior_evals),
+        info: spec.info,
         ..d
     };
     let label = spec.label();
     let name = if label.is_empty() { format!("AZ({})", stem) } else { format!("AZ({}){}", stem, label) };
-    Ok(AzAgent::new(name, std::sync::Arc::new(evaluator), spec.budget.unwrap_or(AzAgent::DEFAULT_BUDGET), params))
+    let mut a = AzAgent::new(name, std::sync::Arc::new(evaluator), spec.budget.unwrap_or(AzAgent::DEFAULT_BUDGET), params);
+    if let Some(path) = &spec.belief {
+        a = a.with_belief(belief_model(path)?, spec.belief_eps.unwrap_or(DEFAULT_BELIEF_EPS));
+    }
+    Ok(a)
+}
+
+/// `belief=<path>`: an ONNX model with a `belief` output.
+#[cfg(feature = "onnx")]
+pub fn belief_model(path: &str) -> Result<std::sync::Arc<dyn super::belief::BeliefModel>, String> {
+    Ok(std::sync::Arc::new(crate::nn::onnx::OnnxEvaluator::load_belief(path)?))
+}
+
+#[cfg(not(feature = "onnx"))]
+pub fn belief_model(_path: &str) -> Result<std::sync::Arc<dyn super::belief::BeliefModel>, String> {
+    Err("belief models need the briscola crate built with the `onnx` feature".into())
 }
 
 #[cfg(not(feature = "onnx"))]
@@ -184,6 +235,8 @@ mod tests {
     #[case("ismcts:c=1.4", "ISMCTSc1.4")]
     #[case("ismcts:200ms:t=4", "ISMCTS200ms:t4")]
     #[case("mcts:500:c=1", "MCTS500:c1")]
+    #[case("ismcts:300:keyed:two", "ISMCTS300:keyed:two")]
+    #[case("ismcts:two", "ISMCTStwo")]
     fn cli_names_build_the_right_agent(#[case] spec: &str, #[case] name: &str) {
         assert_eq!(make_agent(spec).name(), name);
     }
@@ -201,6 +254,13 @@ mod tests {
     #[case("az")]
     #[case("az:/no/such/model.onnx:200")]
     #[case("ismcts:300:pe=2")]
+    #[case("mcts:300:belief=x.onnx")]
+    #[case("ismcts:300:be=0.1")]
+    #[case("ismcts:300:belief=")]
+    #[case("ismcts:300:belief=/no/such/model.onnx")]
+    #[case("ismcts:300:belief=x.onnx:be=2")]
+    #[case("mcts:300:keyed")]
+    #[case("ismcts:300:keyed:keyed:400")]
     fn invalid_specs_are_rejected(#[case] spec: &str) {
         assert!(try_make_agent(spec).is_err());
     }

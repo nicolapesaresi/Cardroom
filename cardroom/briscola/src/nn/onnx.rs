@@ -8,7 +8,9 @@
 //! wrong batch-1 results with graph optimizations on.
 //!
 //! Model contract (see `cardroom-python/briscola/export.py`): input `obs` [B, OBS_SIZE]
-//! f32; outputs `action` [B, 40], `value` [B, 3] (W/D/L logits), `margin` [B].
+//! f32; outputs `action` [B, 40], `value` [B, 3] (W/D/L logits), `margin` [B], and for
+//! models with a belief head `belief` [B, 40] (logits that the card is in the opponent's
+//! hand; read by [`BeliefModel`]).
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -19,6 +21,7 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::value::TensorRef;
 
 use super::{Eval, Evaluator, softmax3};
+use crate::agents::belief::BeliefModel;
 use crate::env::encoding::{N_CARDS, OBS_SIZE};
 
 fn environment() -> Result<&'static Environment, String> {
@@ -42,15 +45,17 @@ fn environment() -> Result<&'static Environment, String> {
 pub struct OnnxEvaluator {
     model: Vec<u8>,
     pool: Mutex<Vec<Session>>,
+    has_belief: bool,
 }
 
 impl OnnxEvaluator {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let model = std::fs::read(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
-        let ev = Self { model, pool: Mutex::new(vec![]) };
+        let mut ev = Self { model, pool: Mutex::new(vec![]), has_belief: false };
         let session = ev.new_session()?; // fail early on a bad model
         let names: Vec<&str> = session.outputs().iter().map(|o| o.name()).collect();
+        ev.has_belief = names.contains(&"belief");
         for want in ["action", "value", "margin"] {
             if !names.contains(&want) {
                 return Err(format!("{}: missing output '{}' (has {:?})", path.display(), want, names));
@@ -58,6 +63,37 @@ impl OnnxEvaluator {
         }
         ev.pool.lock().unwrap().push(session);
         Ok(ev)
+    }
+
+    /// Loads a model that must have the `belief` output.
+    pub fn load_belief(path: impl AsRef<Path>) -> Result<Self, String> {
+        let ev = Self::load(path.as_ref())?;
+        if !ev.has_belief {
+            return Err(format!("{}: no 'belief' output (not a belief model)", path.as_ref().display()));
+        }
+        Ok(ev)
+    }
+
+    pub fn has_belief(&self) -> bool {
+        self.has_belief
+    }
+
+    fn with_session<T>(&self, f: impl FnOnce(&mut Session) -> Result<T, String>) -> T {
+        let pooled = self.pool.lock().unwrap().pop();
+        let mut session = pooled.unwrap_or_else(|| self.new_session().expect("model loaded once already"));
+        let out = f(&mut session).expect("ONNX inference");
+        self.pool.lock().unwrap().push(session);
+        out
+    }
+
+    fn run_belief(&self, session: &mut Session, obs: &[f32]) -> Result<Vec<[f32; N_CARDS]>, String> {
+        let n = obs.len() / OBS_SIZE;
+        let input = TensorRef::from_array_view(([n, OBS_SIZE], obs)).map_err(|e| e.to_string())?;
+        let outputs = session.run(ort::inputs!["obs" => input]).map_err(|e| e.to_string())?;
+        let (_, logits) = outputs["belief"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
+        Ok((0..n)
+            .map(|i| std::array::from_fn(|c| 1.0 / (1.0 + (-logits[i * N_CARDS + c]).exp())))
+            .collect())
     }
 
     fn new_session(&self) -> Result<Session, String> {
@@ -94,10 +130,15 @@ impl OnnxEvaluator {
 impl Evaluator for OnnxEvaluator {
     fn evaluate_batch(&self, obs: &[f32]) -> Vec<Eval> {
         assert_eq!(obs.len() % OBS_SIZE, 0, "observations must be OBS_SIZE floats each");
-        let pooled = self.pool.lock().unwrap().pop();
-        let mut session = pooled.unwrap_or_else(|| self.new_session().expect("model loaded once already"));
-        let out = self.run(&mut session, obs).expect("ONNX inference");
-        self.pool.lock().unwrap().push(session);
-        out
+        self.with_session(|s| self.run(s, obs))
+    }
+}
+
+impl BeliefModel for OnnxEvaluator {
+    /// Sigmoid of the `belief` output. Panics for models without one (see `load_belief`).
+    fn beliefs(&self, obs: &[f32]) -> Vec<[f32; N_CARDS]> {
+        assert!(self.has_belief, "model has no belief output");
+        assert_eq!(obs.len() % OBS_SIZE, 0, "observations must be OBS_SIZE floats each");
+        self.with_session(|s| self.run_belief(s, obs))
     }
 }

@@ -29,6 +29,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(self_play, m)?)?;
     m.add_function(wrap_pyfunction!(az_match, m)?)?;
     m.add_function(wrap_pyfunction!(match_games, m)?)?;
+    m.add_function(wrap_pyfunction!(posterior_probe, m)?)?;
     m.add_function(wrap_pyfunction!(permute_suits, m)?)?;
     Ok(())
 }
@@ -171,14 +172,30 @@ fn load_net(path: &str) -> PyResult<briscola::nn::onnx::OnnxEvaluator> {
     briscola::nn::onnx::OnnxEvaluator::load(path).map_err(PyValueError::new_err)
 }
 
+fn belief_ref(b: &Option<(briscola::nn::onnx::OnnxEvaluator, f64)>) -> Option<(&dyn briscola::agents::belief::BeliefModel, f64)> {
+    b.as_ref().map(|(m, e)| (m as &dyn briscola::agents::belief::BeliefModel, *e))
+}
+
+/// An optional belief model (ONNX with a `belief` output) with its uniform-hand weight.
+fn load_belief(path: Option<&str>, eps: f64) -> PyResult<Option<(briscola::nn::onnx::OnnxEvaluator, f64)>> {
+    if !(0.0..=1.0).contains(&eps) {
+        return Err(PyValueError::new_err("belief_eps must be in [0, 1]"));
+    }
+    path.map(|p| briscola::nn::onnx::OnnxEvaluator::load_belief(p).map(|m| (m, eps)).map_err(PyValueError::new_err))
+        .transpose()
+}
+
 /// AZ-ISMCTS self-play with the ONNX network at `model`, leaves batched across games
 /// (`batch` games in flight per thread). Returns `(samples, games)`:
 /// samples (full searches only): obs, legal, policy (root visits), outcome, margin,
-/// game, ply, net_value, root_value, net_best, search_best;
+/// game, ply, opp_hand (the opponent's true hand, canonical ids), net_value, root_value,
+/// net_best, search_best; `belief_model`: ONNX with a `belief` output for belief-weighted
+/// determinization (uniform hand mixed in with `belief_eps`);
 /// games: game, a_seat, points0, points1, full_searches, simulations.
 #[pyfunction]
 #[pyo3(signature = (model, n_games, seed=0, full_sims=800, fast_sims=200, p_full=0.25, temp_plies=10,
-    temperature=1.0, c_puct=1.25, margin_weight=0.05, prior_evals=1, dirichlet_alpha=1.0, dirichlet_eps=0.25, batch=32))]
+    temperature=1.0, c_puct=1.25, margin_weight=0.05, prior_evals=1, dirichlet_alpha=1.0, dirichlet_eps=0.25, batch=32,
+    belief_model=None, belief_eps=0.1))]
 #[allow(clippy::too_many_arguments)]
 fn self_play<'py>(
     py: Python<'py>,
@@ -196,9 +213,11 @@ fn self_play<'py>(
     dirichlet_alpha: f32,
     dirichlet_eps: f32,
     batch: usize,
+    belief_model: Option<&str>,
+    belief_eps: f64,
 ) -> PyResult<Bound<'py, PyTuple>> {
     use briscola::agents::az::AzParams;
-    use briscola::utils::az_games::{AzConfig, self_play as run};
+    use briscola::utils::az_games::{AzConfig, self_play_with as run};
     if prior_evals == 0 || batch == 0 || !(0.0..=1.0).contains(&p_full) {
         return Err(PyValueError::new_err("need prior_evals >= 1, batch >= 1 and 0 <= p_full <= 1"));
     }
@@ -209,9 +228,12 @@ fn self_play<'py>(
         p_full,
         temp_plies,
         temperature,
-        params: AzParams { c_puct, margin_weight, prior_evals, dirichlet_alpha, dirichlet_eps },
+        params: AzParams { c_puct, margin_weight, prior_evals, dirichlet_alpha, dirichlet_eps, ..AzParams::default() },
+        oracle: None,
     };
-    let (s, games) = py.detach(|| run(&ev, n_games, &cfg, batch, seed));
+    let belief = load_belief(belief_model, belief_eps)?;
+    let b = belief_ref(&belief);
+    let (s, games) = py.detach(|| run(&ev, b, n_games, &cfg, batch, seed));
     let k = s.len();
     let d = PyDict::new(py);
     d.set_item("obs", PyArray1::from_vec(py, s.obs).reshape([k, OBS_SIZE])?)?;
@@ -221,6 +243,7 @@ fn self_play<'py>(
     d.set_item("margin", PyArray1::from_vec(py, s.margin))?;
     d.set_item("game", PyArray1::from_vec(py, s.game.into_iter().map(i64::from).collect()))?;
     d.set_item("ply", PyArray1::from_vec(py, s.ply.into_iter().map(i64::from).collect()))?;
+    d.set_item("opp_hand", PyArray1::from_vec(py, s.opp_hand).reshape([k, N_CARDS])?)?;
     d.set_item("net_value", PyArray1::from_vec(py, s.net_value))?;
     d.set_item("root_value", PyArray1::from_vec(py, s.root_value))?;
     d.set_item("net_best", PyArray1::from_vec(py, s.net_best.into_iter().map(i64::from).collect()))?;
@@ -235,7 +258,8 @@ fn self_play<'py>(
 /// the games dict (game, a_seat, points0, points1, ...); games 2k and 2k+1 share a deal.
 #[pyfunction]
 #[pyo3(signature = (model, rounds, opponent=None, opponent_model=None, sims=800, opponent_sims=None, seed=0,
-    c_puct=1.25, margin_weight=0.05, prior_evals=1, batch=32, opponent_c_puct=None, opponent_prior_evals=None))]
+    c_puct=1.25, margin_weight=0.05, prior_evals=1, batch=32, opponent_c_puct=None, opponent_prior_evals=None,
+    belief_model=None, opponent_belief_model=None, belief_eps=0.1))]
 #[allow(clippy::too_many_arguments)]
 fn az_match<'py>(
     py: Python<'py>,
@@ -252,6 +276,9 @@ fn az_match<'py>(
     batch: usize,
     opponent_c_puct: Option<f32>,
     opponent_prior_evals: Option<u32>,
+    belief_model: Option<&str>,
+    opponent_belief_model: Option<&str>,
+    belief_eps: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     use briscola::agents::az::AzParams;
     use briscola::utils::az_games::{AzConfig, Player, play_games};
@@ -260,7 +287,12 @@ fn az_match<'py>(
     }
     let params = AzParams { c_puct, margin_weight, prior_evals, ..AzParams::default() };
     let ev = load_net(model)?;
-    let a = Player::Az { ev: &ev, cfg: AzConfig::play(sims, params), record: false };
+    let belief_a = load_belief(belief_model, belief_eps)?;
+    let belief_b = load_belief(opponent_belief_model, belief_eps)?;
+    if belief_b.is_some() && opponent_model.is_none() {
+        return Err(PyValueError::new_err("opponent_belief_model needs opponent_model"));
+    }
+    let a = Player::Az { ev: &ev, cfg: AzConfig::play(sims, params), record: false, belief: belief_ref(&belief_a) };
     let games = match (opponent, opponent_model) {
         (Some(spec), None) => {
             let agent = try_make_agent(spec).map_err(PyValueError::new_err)?;
@@ -273,7 +305,7 @@ fn az_match<'py>(
                 prior_evals: opponent_prior_evals.unwrap_or(prior_evals).max(1),
                 ..params
             };
-            let b = Player::Az { ev: &ev_b, cfg: AzConfig::play(opponent_sims.unwrap_or(sims), params_b), record: false };
+            let b = Player::Az { ev: &ev_b, cfg: AzConfig::play(opponent_sims.unwrap_or(sims), params_b), record: false, belief: belief_ref(&belief_b) };
             py.detach(|| play_games([a, b], 2 * rounds, true, batch, seed).1)
         }
         _ => return Err(PyValueError::new_err("give exactly one of opponent (agent spec) or opponent_model (ONNX path)")),
@@ -282,13 +314,14 @@ fn az_match<'py>(
 }
 
 enum OwnedPlayer {
-    Az(briscola::nn::onnx::OnnxEvaluator, briscola::utils::az_games::AzConfig),
+    Az(briscola::nn::onnx::OnnxEvaluator, briscola::utils::az_games::AzConfig, Option<(briscola::nn::onnx::OnnxEvaluator, f64)>),
     Agent(Box<dyn briscola::agents::generic::BriscolaAgent>),
     Cheat(briscola::agents::ismcts::CheatAgent),
 }
 
 impl OwnedPlayer {
-    /// `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K]`, `cheat-hand:N`, `cheat-all:N`, or any agent spec.
+    /// `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:oracle=λ][:keyed][:two][:sharp]`, `cheat-hand:N`,
+    /// `cheat-all:N`, or any agent spec.
     fn parse(spec: &str) -> PyResult<Self> {
         use briscola::agents::algorithms::budget::Budget;
         use briscola::agents::az::AzParams;
@@ -300,16 +333,38 @@ impl OwnedPlayer {
             "az" => {
                 let path = parts.next().ok_or_else(|| bad("az needs a model path".into()))?;
                 let (mut sims, mut p) = (800usize, AzParams::default());
+                let (mut belief, mut eps, mut oracle) = (None, None, None);
                 for part in parts {
                     match part.split_once('=') {
+                        None if part == "keyed" => p.info.keyed = true,
+                        None if part == "two" => p.info.two_sided = true,
+                        None if part == "sharp" => p.info.sharp = true,
                         None => sims = part.parse().map_err(|_| bad(format!("bad sims '{}'", part)))?,
                         Some(("c", v)) => p.c_puct = v.parse().map_err(|_| bad(format!("bad c '{}'", v)))?,
                         Some(("mw", v)) => p.margin_weight = v.parse().map_err(|_| bad(format!("bad mw '{}'", v)))?,
                         Some(("pe", v)) => p.prior_evals = v.parse::<u32>().map_err(|_| bad(format!("bad pe '{}'", v)))?.max(1),
+                        Some(("belief", v)) => belief = Some(v.to_string()),
+                        // evaluation only: oracle beliefs λ·truth + (1−λ)·uniform (cheats)
+                        Some(("oracle", v)) => {
+                            oracle = Some(v.parse::<f64>().ok().filter(|l| (0.0..=1.0).contains(l)).ok_or_else(|| bad(format!("bad oracle '{}'", v)))?)
+                        }
+                        Some(("be", v)) => {
+                            eps = Some(v.parse::<f64>().ok().filter(|e| (0.0..=1.0).contains(e)).ok_or_else(|| bad(format!("bad be '{}'", v)))?)
+                        }
                         Some((k, _)) => return Err(bad(format!("unknown az option '{}'", k))),
                     }
                 }
-                Ok(Self::Az(load_net(path)?, AzConfig::play(sims.max(1), p)))
+                if eps.is_some() && belief.is_none() {
+                    return Err(bad("be= needs belief=<model.onnx>".into()));
+                }
+                let belief = belief
+                    .map(|b| briscola::nn::onnx::OnnxEvaluator::load_belief(&b).map_err(PyValueError::new_err))
+                    .transpose()?
+                    .map(|m| (m, eps.unwrap_or(briscola::agents::utils::DEFAULT_BELIEF_EPS)));
+                if oracle.is_some() && belief.is_some() {
+                    return Err(bad("oracle= and belief= exclude each other".into()));
+                }
+                Ok(Self::Az(load_net(path)?, AzConfig { oracle, ..AzConfig::play(sims.max(1), p) }, belief))
             }
             kind @ ("cheat-hand" | "cheat-all") => {
                 let n: usize = parts.next().unwrap_or("30000").parse().map_err(|_| bad("bad budget".into()))?;
@@ -323,14 +378,20 @@ impl OwnedPlayer {
     fn player(&self) -> briscola::utils::az_games::Player<'_> {
         use briscola::utils::az_games::Player;
         match self {
-            Self::Az(ev, cfg) => Player::Az { ev, cfg: *cfg, record: false },
+            Self::Az(ev, cfg, belief) => Player::Az {
+                ev,
+                cfg: *cfg,
+                record: false,
+                belief: belief.as_ref().map(|(m, e)| (m as &dyn briscola::agents::belief::BeliefModel, *e)),
+            },
             Self::Agent(a) => Player::Agent(a.as_ref()),
             Self::Cheat(c) => Player::Cheat(c),
         }
     }
 }
 
-/// Paired match between any two players: `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K]`,
+/// Paired match between any two players: `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K]`
+/// (`:belief=<model.onnx>[:be=E]`: belief-weighted determinization; also for `ismcts:`),
 /// `cheat-hand:N` / `cheat-all:N` (ISMCTS that sees the opponent's hand / the whole
 /// deal: evaluation references only), or any agent spec. Games 2k and 2k+1 share a
 /// deal with seats swapped; AZ leaves are batched across games. Returns the games dict.
@@ -341,6 +402,51 @@ fn match_games<'py>(py: Python<'py>, a: &str, b: &str, rounds: usize, seed: u64,
     let (pa, pb) = (OwnedPlayer::parse(a)?, OwnedPlayer::parse(b)?);
     let games = py.detach(|| play_games([pa.player(), pb.player()], 2 * rounds, true, batch.max(1), seed).1);
     games_dict(py, &games)
+}
+
+/// Policy-posterior probe (belief "C", evaluation only): `agent` (an agent spec, e.g.
+/// `az:<net>:800`) plays `games` games against itself; at every decision while the deck
+/// is not empty the mover's beliefs about the opponent's hand are recorded. Methods, in
+/// order: uniform, the belief model `belief` (if given), then the exact posterior under
+/// `net`'s raw policy for each `(tau, eps)` in `models`. Returns a dict: ply [n],
+/// unseen [n, 40] bool, truth [n, 40] bool, probs [methods, n, 40] f32.
+#[pyfunction]
+#[pyo3(signature = (agent, net, models, games, seed=0, belief=None))]
+fn posterior_probe<'py>(
+    py: Python<'py>,
+    agent: &str,
+    net: &str,
+    models: Vec<(f32, f32)>,
+    games: usize,
+    seed: u64,
+    belief: Option<&str>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use briscola::agents::posterior::{Emission, probe};
+    let agent = try_make_agent(agent).map_err(PyValueError::new_err)?;
+    let net = load_net(net)?;
+    let belief = load_belief(belief, 0.0)?;
+    let models: Vec<Emission> = models.into_iter().map(|(tau, eps)| Emission { tau, eps }).collect();
+    if models.iter().any(|m| m.tau <= 0.0 || !(0.0..=1.0).contains(&m.eps)) {
+        return Err(PyValueError::new_err("models need tau > 0 and eps in [0, 1]"));
+    }
+    let rows = py.detach(|| {
+        probe(agent.as_ref(), &net, belief.as_ref().map(|(b, _)| b as &dyn briscola::agents::belief::BeliefModel), &models, games, seed)
+    });
+    let n = rows.len();
+    let methods = rows.first().map_or(0, |r| r.probs.len());
+    let bitsv = |m: u64| (0..N_CARDS).map(move |c| m >> c & 1 == 1);
+    let d = PyDict::new(py);
+    d.set_item("ply", PyArray1::from_vec(py, rows.iter().map(|r| r.ply as i64).collect()))?;
+    d.set_item("unseen", PyArray1::from_vec(py, rows.iter().flat_map(|r| bitsv(r.unseen)).collect()).reshape([n, N_CARDS])?)?;
+    d.set_item("truth", PyArray1::from_vec(py, rows.iter().flat_map(|r| bitsv(r.truth)).collect()).reshape([n, N_CARDS])?)?;
+    let mut probs = Vec::with_capacity(methods * n * N_CARDS);
+    for m in 0..methods {
+        for r in &rows {
+            probs.extend_from_slice(&r.probs[m]);
+        }
+    }
+    d.set_item("probs", PyArray1::from_vec(py, probs).reshape([methods, n, N_CARDS])?)?;
+    Ok(d)
 }
 
 /// Human-readable name of a canonical card id, e.g. `"A trump"`, `"3 s1"`.

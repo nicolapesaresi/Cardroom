@@ -18,10 +18,11 @@ use std::collections::VecDeque;
 
 use crate::agents::algorithms::budget::Budget;
 use crate::agents::az::{AzParams, Search, SearchResult};
+use crate::agents::belief::BeliefModel;
 use crate::agents::generic::BriscolaAgent;
 use crate::agents::ismcts::CheatAgent;
 use crate::env::dealer::BriscolaDealer;
-use crate::env::encoding::{N_CARDS, OBS_SIZE, action_for, encode, legal_mask};
+use crate::env::encoding::{N_CARDS, OBS_SIZE, action_for, canonical_id, encode, legal_mask};
 use crate::env::env::BriscolaEnv;
 use crate::nn::{Eval, Evaluator};
 use crate::rng;
@@ -35,6 +36,9 @@ pub struct AzConfig {
     pub temperature: f32,
     /// Search parameters; `dirichlet_eps` applies to full searches only.
     pub params: AzParams,
+    /// Evaluation only (cheats): sample opponent hands from oracle beliefs
+    /// `λ · truth + (1 − λ) · uniform` (`agents::belief::oracle_probs`); overrides `belief`.
+    pub oracle: Option<f64>,
 }
 
 impl AzConfig {
@@ -47,6 +51,7 @@ impl AzConfig {
             temp_plies: 10,
             temperature: 1.0,
             params: AzParams { dirichlet_eps: 0.25, ..AzParams::default() },
+            oracle: None,
         }
     }
 
@@ -59,6 +64,7 @@ impl AzConfig {
             temp_plies: 0,
             temperature: 0.0,
             params: AzParams { dirichlet_eps: 0.0, ..params },
+            oracle: None,
         }
     }
 }
@@ -66,7 +72,8 @@ impl AzConfig {
 /// Who plays a seat.
 #[derive(Clone, Copy)]
 pub enum Player<'a> {
-    Az { ev: &'a dyn Evaluator, cfg: AzConfig, record: bool },
+    /// `belief`: belief-weighted determinization (model, uniform-hand weight), else uniform.
+    Az { ev: &'a dyn Evaluator, cfg: AzConfig, record: bool, belief: Option<(&'a dyn BeliefModel, f64)> },
     Agent(&'a dyn BriscolaAgent),
     /// Sees the true state (evaluation reference only).
     Cheat(&'a CheatAgent),
@@ -85,6 +92,8 @@ pub struct Samples {
     pub margin: Vec<f32>,
     pub game: Vec<u32>,
     pub ply: Vec<u8>,
+    /// The opponent's true hand at the decision (canonical card ids, belief labels).
+    pub opp_hand: Vec<bool>,
     /// Root diagnostics: network value and search value (searcher's view), the
     /// network's favourite card and the search's.
     pub net_value: Vec<f32>,
@@ -110,6 +119,7 @@ impl Samples {
         self.margin.append(&mut other.margin);
         self.game.append(&mut other.game);
         self.ply.append(&mut other.ply);
+        self.opp_hand.append(&mut other.opp_hand);
         self.net_value.append(&mut other.net_value);
         self.root_value.append(&mut other.root_value);
         self.net_best.append(&mut other.net_best);
@@ -132,16 +142,17 @@ struct Pending {
     ply: u8,
     obs: Vec<f32>,
     legal: [bool; N_CARDS],
+    opp_hand: [bool; N_CARDS],
     result: SearchResult,
 }
 
-struct Slot {
+struct Slot<'a> {
     game: u32,
     a_seat: usize,
     stream: rng::Stream,
     env: BriscolaEnv,
     /// The search of the AZ player to move, with its full-search flag.
-    search: Option<(Search, bool)>,
+    search: Option<(Search<'a>, bool)>,
     ply: usize,
     pending: Vec<Pending>,
     full_searches: u32,
@@ -159,7 +170,7 @@ impl<'a> Games<'a> {
         &self.players[usize::from(seat != slot.a_seat)]
     }
 
-    fn start(&self, game: u32) -> Slot {
+    fn start(&self, game: u32) -> Slot<'a> {
         let mut stream = rng::stream(rng::derive(self.seed, &[game as u64]));
         let (env, a_seat) = if self.paired {
             // both games of a deal share the deck (seat 0 leads), player A's seat swapped
@@ -175,7 +186,7 @@ impl<'a> Games<'a> {
 
     /// Advances `slot` until an AZ search needs the network (returns the observation and
     /// which player's network) or the game ends (`None`).
-    fn advance(&self, slot: &mut Slot) -> Option<(Vec<f32>, usize)> {
+    fn advance(&self, slot: &mut Slot<'a>) -> Option<(Vec<f32>, usize)> {
         let mut stream = std::mem::replace(&mut slot.stream, rng::stream(0));
         let out = rng::using(&mut stream, || {
             loop {
@@ -195,12 +206,23 @@ impl<'a> Games<'a> {
                         slot.env.step_with_seat_draws(action);
                         slot.ply += 1;
                     }
-                    Player::Az { cfg, record, .. } => {
+                    Player::Az { cfg, record, belief, .. } => {
                         if slot.search.is_none() {
                             let full = rng::unit_f64() < cfg.p_full;
                             let (sims, eps) = if full { (cfg.full_sims, cfg.params.dirichlet_eps) } else { (cfg.fast_sims, 0.0) };
                             let params = AzParams { dirichlet_eps: eps, ..cfg.params };
-                            slot.search = Some((Search::new(&slot.env.get_obs(), Budget::Iterations(sims.max(1)), params), full));
+                            let obs = slot.env.get_obs();
+                            let mut search = Search::new(&obs, Budget::Iterations(sims.max(1)), params);
+                            if let Some(lambda) = cfg.oracle {
+                                let probs = crate::agents::belief::oracle_probs(&slot.env, lambda);
+                                search = search.with_sampler(crate::agents::belief::HandSampler::new(&obs, &probs, 0.0));
+                            } else if let Some((model, eps)) = belief {
+                                // one belief evaluation per move, at the root (not batched)
+                                search = search.with_sampler(crate::agents::ismcts::root_sampler(&obs, model, eps));
+                            }
+                            // two-sided search: the opponent's view of our hand (uniform without a model)
+                            search = search.with_opponent_view(belief.map(|(m, _)| m), belief.map_or(0.0, |(_, e)| e));
+                            slot.search = Some((search, full));
                         }
                         let (search, full) = slot.search.as_mut().expect("search just set");
                         if let Some(x) = search.request() {
@@ -232,11 +254,16 @@ fn play_searched(slot: &mut Slot, r: SearchResult, cfg: &AzConfig, record: bool)
     let obs = slot.env.get_obs();
     if record {
         slot.full_searches += 1;
+        let mut opp_hand = [false; N_CARDS];
+        for c in &slot.env.players[1 - slot.env.current_player_id].hand {
+            opp_hand[canonical_id(c, obs.briscola) as usize] = true;
+        }
         slot.pending.push(Pending {
             player: slot.env.current_player_id,
             ply: slot.ply as u8,
             obs: encode(&obs),
             legal: legal_mask(&obs),
+            opp_hand,
             result: r,
         });
     }
@@ -255,6 +282,7 @@ fn finish(slot: Slot, out: &mut Samples, games: &mut Vec<GameSummary>) {
         out.margin.push(margin);
         out.game.push(slot.game);
         out.ply.push(d.ply);
+        out.opp_hand.extend(d.opp_hand);
         out.net_value.push(d.result.net_value);
         out.root_value.push(d.result.root_value);
         let net_best = (0..N_CARDS)
@@ -341,7 +369,19 @@ pub fn play_games(players: [Player<'_>; 2], n_games: usize, paired: bool, batch:
 
 /// Self-play: both seats are the same recording AZ player.
 pub fn self_play(ev: &dyn Evaluator, n_games: usize, cfg: &AzConfig, batch: usize, seed: u64) -> (Samples, Vec<GameSummary>) {
-    let p = Player::Az { ev, cfg: *cfg, record: true };
+    self_play_with(ev, None, n_games, cfg, batch, seed)
+}
+
+/// `self_play` with belief-weighted determinization (model, uniform-hand weight).
+pub fn self_play_with(
+    ev: &dyn Evaluator,
+    belief: Option<(&dyn BeliefModel, f64)>,
+    n_games: usize,
+    cfg: &AzConfig,
+    batch: usize,
+    seed: u64,
+) -> (Samples, Vec<GameSummary>) {
+    let p = Player::Az { ev, cfg: *cfg, record: true, belief };
     play_games([p, p], n_games, false, batch, seed)
 }
 
@@ -360,6 +400,7 @@ fn sort_by_game(s: &mut Samples) {
         margin: take(&s.margin, &order, 1),
         game: take(&s.game, &order, 1),
         ply: take(&s.ply, &order, 1),
+        opp_hand: take(&s.opp_hand, &order, N_CARDS),
         net_value: take(&s.net_value, &order, 1),
         root_value: take(&s.root_value, &order, 1),
         net_best: take(&s.net_best, &order, 1),
@@ -406,7 +447,18 @@ mod tests {
             assert!((pol.iter().sum::<f32>() - 1.0).abs() < 1e-5);
             assert!(pol.iter().zip(legal).all(|(&p, &l)| l || p == 0.0));
             assert!(legal[s.search_best[i] as usize] && legal[s.net_best[i] as usize]);
+            // belief labels: the opponent's hand, never a card I hold or one already played
+            let opp = &s.opp_hand[i * N_CARDS..(i + 1) * N_CARDS];
+            let o = &s.obs[i * OBS_SIZE..(i + 1) * OBS_SIZE];
+            let n_opp = opp.iter().filter(|&&x| x).count();
+            assert!(n_opp <= 3, "opponent holds {} cards", n_opp);
+            for c in (0..N_CARDS).filter(|&c| opp[c]) {
+                let r = c * 50;
+                assert!(o[r] == 0.0 && o[r + 4] == 0.0, "card {} in my hand or played", c);
+                assert!(o[r + 1] == 1.0 || o[r + 3] == 1.0, "card {} neither known nor unseen", c);
+            }
         }
+        assert_eq!(s.opp_hand.len(), k * N_CARDS);
         assert!(s.game.windows(2).all(|w| w[0] <= w[1]));
         let frac = k as f64 / (12.0 * 40.0); // ~25% of 40 decisions per game
         assert!((0.1..0.45).contains(&frac), "full-search share {}", frac);
@@ -427,14 +479,14 @@ mod tests {
     #[test]
     fn paired_matches_swap_seats_on_the_same_deal() {
         let random = RandomAgent::default();
-        let az = Player::Az { ev: &Toy(1.0), cfg: AzConfig::play(20, AzParams::default()), record: false };
+        let az = Player::Az { ev: &Toy(1.0), cfg: AzConfig::play(20, AzParams::default()), record: false, belief: None };
         let (s, games) = play_games([az, Player::Agent(&random)], 8, true, 3, 5);
         assert!(s.is_empty());
         assert_eq!(games.iter().map(|g| g.a_seat).collect::<Vec<_>>(), vec![0, 1, 0, 1, 0, 1, 0, 1]);
         // With one simulation the search plays the network's top prior: deterministic, so
         // AZ vs itself on paired deals replays exactly (same deck, seat-fixed draws).
-        let a = Player::Az { ev: &Toy(1.0), cfg: AzConfig::play(1, AzParams::default()), record: false };
-        let b = Player::Az { ev: &Toy(1.0), cfg: AzConfig::play(1, AzParams::default()), record: false };
+        let a = Player::Az { ev: &Toy(1.0), cfg: AzConfig::play(1, AzParams::default()), record: false, belief: None };
+        let b = Player::Az { ev: &Toy(1.0), cfg: AzConfig::play(1, AzParams::default()), record: false, belief: None };
         let (_, games) = play_games([a, b], 6, true, 4, 9);
         for pair in games.chunks(2) {
             // identical players swapped between seats replay the same game seat by seat
@@ -462,8 +514,8 @@ mod tests {
     #[test]
     fn two_networks_are_batched_separately() {
         let (strong, weak) = (Toy(1.0), Toy(-1.0));
-        let a = Player::Az { ev: &strong, cfg: AzConfig::play(30, AzParams::default()), record: false };
-        let b = Player::Az { ev: &weak, cfg: AzConfig::play(30, AzParams::default()), record: false };
+        let a = Player::Az { ev: &strong, cfg: AzConfig::play(30, AzParams::default()), record: false, belief: None };
+        let b = Player::Az { ev: &weak, cfg: AzConfig::play(30, AzParams::default()), record: false, belief: None };
         let (_, games) = play_games([a, b], 20, true, 5, 2);
         assert_eq!(games.len(), 20);
     }

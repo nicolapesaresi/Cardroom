@@ -12,14 +12,21 @@
 //! keeps the tree small but can mislead deeper choices.
 //!
 //! No minimax is used anywhere: the endgame is searched like the rest.
+//!
+//! With a belief model (`with_belief`), determinizations sample the opponent's hand from
+//! the model's beliefs at the root (`agents::belief`) instead of uniformly.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
-
 use super::algorithms::budget::Budget;
+use super::belief::{BeliefModel, HandSampler};
 use super::bot::BotAgent;
+use super::infoset::{InfoModel, OppView, Pass, draw, mask};
 use super::generic::BriscolaAgent;
 use crate::env::cards::BriscolaCard;
+use crate::env::encoding::encode;
 use crate::env::env::{BriscolaEnv, BriscolaObs, BriscolaResult};
 use crate::env::player::BriscolaAction;
 use crate::env::utils::env_from_obs;
@@ -41,6 +48,9 @@ pub struct ISMCTSAgent {
     margin_weight: f64,
     threads: usize,
     rollout: Rollout,
+    /// Opponent-hand beliefs and the weight of the uniform hand mixed in.
+    belief: Option<(Arc<dyn BeliefModel>, f64)>,
+    info: InfoModel,
 }
 
 impl Default for ISMCTSAgent {
@@ -53,7 +63,7 @@ impl ISMCTSAgent {
     pub const DEFAULT_BUDGET: Budget = Budget::Iterations(1000);
 
     pub fn new(name: String, budget: Budget) -> Self {
-        Self { name, budget, exploration_c: 0.7, margin_weight: 0.05, threads: 1, rollout: Rollout::Random }
+        Self { name, budget, exploration_c: 0.7, margin_weight: 0.05, threads: 1, rollout: Rollout::Random, belief: None, info: InfoModel::default() }
     }
 
     /// UCB exploration constant (rewards are roughly in [0, 1]).
@@ -80,8 +90,22 @@ impl ISMCTSAgent {
         self
     }
 
+    /// Belief-weighted determinization: opponent hands sampled from `model`'s beliefs at
+    /// the root, mixed with the uniform hand with probability `eps`.
+    pub fn with_belief(mut self, model: Arc<dyn BeliefModel>, eps: f64) -> Self {
+        self.belief = Some((model, eps));
+        self
+    }
+
+    /// Opponent modelling (`agents::infoset`): hand-keyed opponent nodes and/or two-sided
+    /// iterations (the opponent's view of our hand from the belief model, if any).
+    pub fn with_info(mut self, info: InfoModel) -> Self {
+        self.info = info;
+        self
+    }
+
     fn params(&self) -> Params {
-        Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: self.rollout, seat_draws: false }
+        Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: self.rollout, seat_draws: false, info: self.info }
     }
 }
 
@@ -95,7 +119,8 @@ impl BriscolaAgent for ISMCTSAgent {
         if hand.len() <= 1 {
             return BriscolaAction::Card0;
         }
-        let stats = parallel_search(&obs, self.budget, self.threads, self.params());
+        let sampler = self.belief.as_ref().map(|(m, eps)| root_sampler(&obs, m.as_ref(), *eps));
+        let stats = parallel_search_with(&obs, self.budget, self.threads, self.params(), sampler.as_ref(), self.belief.as_ref());
         match best_card(&stats) {
             Some(card) => slot_of(hand, card),
             None => BriscolaAction::Card0, // no iteration fitted in the budget
@@ -110,6 +135,8 @@ pub(crate) struct Params {
     pub rollout: Rollout,
     /// Step with `step_with_seat_draws` (cheaters with a known deck order).
     pub seat_draws: bool,
+    /// How the opponent's information is modelled (`agents::infoset`).
+    pub info: InfoModel,
 }
 
 /// Statistics of a root move (a card of the searcher's hand).
@@ -129,6 +156,25 @@ impl CardStats {
 const ROOT: usize = 0;
 const NO_CARD: u8 = u8::MAX;
 
+/// Bandit statistics of one move, from its mover's point of view.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Stats {
+    pub visits: u32,
+    /// Iterations in which the move was playable (and its mover was choosing by UCB).
+    pub avail: u32,
+    /// Sum of win/draw/loss rewards (1 / 0.5 / 0) for the mover.
+    pub wins: f64,
+    /// Sum of final point margins for the mover.
+    pub margins: f64,
+}
+
+impl Stats {
+    fn value(&self, margin_weight: f64) -> f64 {
+        let n = self.visits as f64;
+        self.wins / n + margin_weight * self.margins / (n * 120.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Node {
     /// Card played to reach this node (`NO_CARD` at the root).
@@ -136,100 +182,200 @@ pub(crate) struct Node {
     /// Player who played `card`; statistics are from their point of view.
     pub mover: usize,
     pub children: Vec<usize>,
-    pub visits: u32,
-    /// Iterations in which this node's card was playable at its parent.
-    pub avail: u32,
-    /// Sum of win/draw/loss rewards (1 / 0.5 / 0) for `mover`.
-    pub wins: f64,
-    /// Sum of final point margins for `mover`.
-    pub margins: f64,
+    pub s: Stats,
 }
 
 impl Node {
     fn new(card: u8, mover: usize) -> Self {
-        Self { card, mover, children: vec![], visits: 0, avail: 0, wins: 0.0, margins: 0.0 }
-    }
-
-    fn value(&self, margin_weight: f64) -> f64 {
-        let n = self.visits as f64;
-        self.wins / n + margin_weight * self.margins / (n * 120.0)
+        Self { card, mover, children: vec![], s: Stats::default() }
     }
 }
 
+/// Weight (pseudo-visits, at most) of the shared statistics in a keyed opponent decision:
+/// a hand seen for the first time plays like the shared node, its own results take over
+/// as they accumulate.
+const KEYED_PRIOR: f64 = 10.0;
+
+/// UCB of a keyed opponent move: its hand's statistics plus the shared ones scaled down to
+/// at most `KEYED_PRIOR` visits.
+fn blended_ucb(k: Stats, shared: Stats, p: Params) -> f64 {
+    let w = (shared.visits as f64).min(KEYED_PRIOR);
+    let scale = w / shared.visits as f64; // shared.visits > 0 here
+    let n = k.visits as f64 + w;
+    let value = (k.wins + scale * shared.wins) / n + p.margin_weight * (k.margins + scale * shared.margins) / (n * 120.0);
+    let avail = (k.avail as f64 + w).max(n);
+    value + p.c * (avail.ln() / n).sqrt()
+}
+
+/// One step of an iteration's path: the node reached and, for an opponent move keyed by
+/// its hand, (parent, hand mask) of the keyed statistics.
+type Step = (usize, Option<(usize, u64)>);
+
 pub(crate) struct Tree {
     pub nodes: Vec<Node>,
+    root_player: usize,
+    /// Opponent move statistics per (parent node, opponent hand mask, card) (`info.keyed`).
+    keyed: HashMap<(usize, u64, u8), Stats>,
+    iterations: usize,
 }
 
 impl Tree {
     fn new(root_player: usize) -> Self {
         // the root "mover" is whoever moved before the searcher: unused for selection
-        Self { nodes: vec![Node::new(NO_CARD, 1 - root_player)] }
+        Self { nodes: vec![Node::new(NO_CARD, 1 - root_player)], root_player, keyed: HashMap::new(), iterations: 0 }
     }
 
-    /// One ISMCTS iteration on a fresh determinization of `obs`.
-    fn iterate(&mut self, obs: &BriscolaObs, p: Params) {
-        self.iterate_on(env_from_obs(obs), p);
+    /// One ISMCTS iteration on a fresh determinization of `obs` (uniform, or from `sampler`).
+    fn iterate(&mut self, obs: &BriscolaObs, p: Params, sampler: Option<&HandSampler>, view: &mut OppView<'_>) {
+        let env = match sampler {
+            Some(s) => s.determinize(obs),
+            None => env_from_obs(obs),
+        };
+        self.iterate_with(env, p, Some(view));
     }
 
-    /// One iteration on the given determinization.
-    fn iterate_on(&mut self, mut env: BriscolaEnv, p: Params) {
-        let mut path = vec![ROOT];
+    /// One iteration on the given determinization (no re-deal: a "theirs" pass then keeps
+    /// the given hands).
+    fn iterate_on(&mut self, env: BriscolaEnv, p: Params) {
+        self.iterate_with(env, p, None);
+    }
+
+    fn child(&mut self, node: usize, card: u8, mover: usize) -> usize {
+        if let Some(&c) = self.nodes[node].children.iter().find(|&&c| self.nodes[c].card == card) {
+            return c;
+        }
+        self.nodes.push(Node::new(card, mover));
+        let id = self.nodes.len() - 1;
+        self.nodes[node].children.push(id);
+        id
+    }
+
+    /// Statistics of the move from `node` with `card`; keyed by the mover's hand if `key`.
+    fn stats(&self, node: usize, card: u8, key: Option<u64>) -> Stats {
+        match key {
+            Some(m) => self.keyed.get(&(node, m, card)).copied().unwrap_or_default(),
+            None => self.nodes[node]
+                .children
+                .iter()
+                .find(|&&c| self.nodes[c].card == card)
+                .map_or(Stats::default(), |&c| self.nodes[c].s),
+        }
+    }
+
+    fn stats_mut(&mut self, parent: usize, child: usize, key: Option<u64>) -> &mut Stats {
+        match key {
+            Some(m) => {
+                let card = self.nodes[child].card;
+                self.keyed.entry((parent, m, card)).or_default()
+            }
+            None => &mut self.nodes[child].s,
+        }
+    }
+
+    fn iterate_with(&mut self, mut env: BriscolaEnv, p: Params, mut view: Option<&mut OppView<'_>>) {
+        let pass = Pass::of(p.info, self.iterations);
+        self.iterations += 1;
+        let root = self.root_player;
+        let mut path: Vec<Step> = vec![(ROOT, None)];
         let mut node = ROOT;
+        let mut redealt = pass != Pass::Theirs;
 
         // selection + expansion
         while !env.done {
             let mover = env.current_player_id;
-            let hand: Vec<u8> = env.players[mover].hand.iter().map(BriscolaCard::id).collect();
-
-            let mut best: Option<(usize, f64)> = None;
-            for i in 0..self.nodes[node].children.len() {
-                let child = self.nodes[node].children[i];
-                if !hand.contains(&self.nodes[child].card) {
-                    continue;
+            let hand_of = |env: &BriscolaEnv| -> Vec<u8> { env.players[mover].hand.iter().map(BriscolaCard::id).collect() };
+            if !redealt && mover != root {
+                if let Some(v) = view.as_deref_mut() {
+                    env = v.redeal(&env, node, mask(hand_of(&env)));
                 }
-                let ch = &mut self.nodes[child];
-                ch.avail += 1;
-                let ucb = ch.value(p.margin_weight)
-                    + p.c * ((ch.avail as f64).ln() / ch.visits as f64).sqrt();
-                if best.is_none_or(|(_, b)| ucb > b) {
-                    best = Some((child, ucb));
+                redealt = true;
+            }
+            let hand = hand_of(&env);
+            let key = (p.info.keyed && mover != root).then(|| mask(hand.iter().copied()));
+
+            let card = if pass.learns(mover, root) {
+                let mut best: Option<(u8, f64)> = None;
+                let mut untried = vec![];
+                for &card in &hand {
+                    // novelty is public: a move never tried from this node by any hand
+                    if self.stats(node, card, None).visits == 0 {
+                        untried.push(card);
+                        continue;
+                    }
+                    let child = self.child(node, card, mover);
+                    self.nodes[child].s.avail += 1;
+                    let shared = self.nodes[child].s;
+                    let ucb = match key {
+                        None => shared.value(p.margin_weight) + p.c * ((shared.avail as f64).ln() / shared.visits as f64).sqrt(),
+                        Some(_) => {
+                            let k = self.stats_mut(node, child, key);
+                            k.avail += 1;
+                            blended_ucb(*k, shared, p)
+                        }
+                    };
+                    if best.is_none_or(|(_, b)| ucb > b) {
+                        best = Some((card, ucb));
+                    }
                 }
-            }
-
-            let untried: Vec<u8> = hand
-                .iter()
-                .copied()
-                .filter(|&c| !self.nodes[node].children.iter().any(|&ch| self.nodes[ch].card == c))
-                .collect();
-
-            if let Some(&card) = crate::rng::choose(&untried) {
-                let mut child = Node::new(card, mover);
-                child.avail = 1;
-                self.nodes.push(child);
-                let id = self.nodes.len() - 1;
-                self.nodes[node].children.push(id);
-                let a = slot_of(&env.players[mover].hand, card);
-                step(&mut env, a, p);
-                path.push(id);
-                break;
-            }
-
-            let (child, _) = best.expect("a non-terminal node has an available move");
-            let a = slot_of(&env.players[mover].hand, self.nodes[child].card);
+                if let Some(&card) = crate::rng::choose(&untried) {
+                    let child = self.child(node, card, mover);
+                    self.nodes[child].s.avail += 1;
+                    if key.is_some() {
+                        self.stats_mut(node, child, key).avail += 1;
+                    }
+                    let a = slot_of(&env.players[mover].hand, card);
+                    step(&mut env, a, p);
+                    path.push((child, key.map(|m| (node, m))));
+                    break; // expansion: finish with a rollout
+                }
+                best.expect("a non-terminal node has an available move").0
+            } else {
+                // not learning: play the current average strategy (keyed: this hand's visits
+                // plus the shared visit distribution as KEYED_PRIOR pseudo-visits)
+                let shared: Vec<f64> = hand.iter().map(|&c| self.stats(node, c, None).visits as f64).collect();
+                let visits: Vec<f64> = match key {
+                    None => shared,
+                    Some(_) => {
+                        let total: f64 = shared.iter().sum();
+                        hand.iter()
+                            .zip(&shared)
+                            .map(|(&c, &sh)| {
+                                let own = self.stats(node, c, key).visits as f64;
+                                own + if total > 0.0 { KEYED_PRIOR * sh / total } else { 0.0 }
+                            })
+                            .collect()
+                    }
+                };
+                let smooth = if p.info.sharp && visits.iter().sum::<f64>() > 0.0 { 0.0 } else { 1.0 };
+                let w: Vec<f64> = visits.iter().map(|v| v + smooth).collect();
+                hand[draw(&w)]
+            };
+            let child = self.child(node, card, mover);
+            let a = slot_of(&env.players[mover].hand, card);
             step(&mut env, a, p);
-            path.push(child);
+            path.push((child, key.map(|m| (node, m))));
             node = child;
         }
 
         rollout(&mut env, p);
 
-        // backpropagation, each node from its mover's point of view
-        for id in path {
-            let n = &mut self.nodes[id];
-            let (win, margin) = outcome(&env, n.mover);
-            n.visits += 1;
-            n.wins += win;
-            n.margins += margin;
+        // backpropagation, each move from its mover's point of view, learners only; a keyed
+        // move updates both its hand's statistics and the shared ones
+        for (id, keyed) in path {
+            let mover = self.nodes[id].mover;
+            if id != ROOT && !pass.learns(mover, root) {
+                continue;
+            }
+            let (win, margin) = outcome(&env, mover);
+            let mut add = |s: &mut Stats| {
+                s.visits += 1;
+                s.wins += win;
+                s.margins += margin;
+            };
+            add(&mut self.nodes[id].s);
+            if let Some((parent, m)) = keyed {
+                add(self.stats_mut(parent, id, Some(m)));
+            }
         }
     }
 
@@ -239,26 +385,62 @@ impl Tree {
             .iter()
             .map(|&c| {
                 let n = &self.nodes[c];
-                CardStats { card: n.card, visits: n.visits, wins: n.wins, margins: n.margins }
+                CardStats { card: n.card, visits: n.s.visits, wins: n.s.wins, margins: n.s.margins }
             })
+            .filter(|s| s.visits > 0)
             .collect()
     }
 }
 
 /// Grows one tree for `obs` within `budget`.
+#[cfg(test)]
 pub(crate) fn search(obs: &BriscolaObs, budget: Budget, start: Instant, p: Params) -> Tree {
+    search_with(obs, budget, start, p, None, &mut OppView::new(None, 0.0))
+}
+
+fn search_with(
+    obs: &BriscolaObs,
+    budget: Budget,
+    start: Instant,
+    p: Params,
+    sampler: Option<&HandSampler>,
+    view: &mut OppView<'_>,
+) -> Tree {
     let mut tree = Tree::new(obs.current_player_id);
     let mut clock = budget.start_at(start);
     while clock.tick() {
-        tree.iterate(obs, p);
+        tree.iterate(obs, p, sampler, view);
     }
     tree
 }
 
+/// The hand sampler for one move: the model's beliefs for the root observation.
+pub fn root_sampler(obs: &BriscolaObs, model: &dyn BeliefModel, eps: f64) -> HandSampler {
+    let probs = model.beliefs(&encode(obs)).pop().expect("one observation in, one belief out");
+    HandSampler::new(obs, &probs, eps)
+}
+
 /// Root parallelization: `threads` independent trees, root statistics merged per card.
+#[cfg(test)]
 pub(crate) fn parallel_search(obs: &BriscolaObs, budget: Budget, threads: usize, p: Params) -> Vec<CardStats> {
+    parallel_search_with(obs, budget, threads, p, None, None)
+}
+
+/// `belief`: the model and uniform weight for root sampling and, in two-sided search, for
+/// the opponent's view of our hand.
+fn parallel_search_with(
+    obs: &BriscolaObs,
+    budget: Budget,
+    threads: usize,
+    p: Params,
+    sampler: Option<&HandSampler>,
+    belief: Option<&(Arc<dyn BeliefModel>, f64)>,
+) -> Vec<CardStats> {
     let start = Instant::now(); // one deadline for every tree
-    let per_tree = par_map(threads, |t| search(obs, budget.split(t, threads), start, p).root_stats());
+    let per_tree = par_map(threads, |t| {
+        let mut view = OppView::new(belief.map(|(m, _)| m.as_ref()), belief.map_or(0.0, |&(_, e)| e));
+        search_with(obs, budget.split(t, threads), start, p, sampler, &mut view).root_stats()
+    });
     let mut merged: Vec<CardStats> = vec![];
     for stats in per_tree.into_iter().flatten() {
         match merged.iter_mut().find(|m| m.card == stats.card) {
@@ -306,7 +488,7 @@ impl CheatAgent {
         }
         // simulate the draw rule of the real game: in evaluation games (`step_with_seat_draws`)
         // each seat draws a fixed deck position, which a known deck order must respect
-        let p = Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: Rollout::Random, seat_draws: true };
+        let p = Params { c: self.exploration_c, margin_weight: self.margin_weight, rollout: Rollout::Random, seat_draws: true, info: InfoModel::default() };
         let mut tree = Tree::new(env.current_player_id);
         let mut clock = self.budget.start_at(Instant::now());
         while clock.tick() {
@@ -428,7 +610,7 @@ mod tests {
     fn search_spends_exact_budget_sequential_and_parallel() {
         let obs = BriscolaEnv::new().get_obs();
         let tree = search(&obs, Budget::Iterations(301), Instant::now(), params());
-        assert_eq!(tree.nodes[ROOT].visits, 301);
+        assert_eq!(tree.nodes[ROOT].s.visits, 301);
         assert_eq!(tree.root_stats().iter().map(|s| s.visits).sum::<u32>(), 301);
 
         let merged = parallel_search(&obs, Budget::Iterations(301), 4, params());
@@ -445,10 +627,10 @@ mod tests {
         let tree = search(&env.get_obs(), Budget::Iterations(2000), Instant::now(), params());
         assert!(tree.nodes.len() > 50, "tree grows below the root");
         for n in &tree.nodes[1..] {
-            assert!(n.avail >= n.visits, "avail {} < visits {}", n.avail, n.visits);
+            assert!(n.s.avail >= n.s.visits, "avail {} < visits {}", n.s.avail, n.s.visits);
         }
         // children of opponent nodes are only playable in some determinizations
-        assert!(tree.nodes[1..].iter().any(|n| n.avail > n.visits));
+        assert!(tree.nodes[1..].iter().any(|n| n.s.avail > n.s.visits));
     }
 
     /// A time-limited agent answers within its limit (plus slack), also threaded.
@@ -464,6 +646,106 @@ mod tests {
             assert!(elapsed >= Duration::from_millis(50), "stopped early: {:?}", elapsed);
             // generous slack: debug builds and parallel test runs are slow
             assert!(elapsed < Duration::from_millis(1000), "overran: {:?}", elapsed);
+        }
+    }
+
+    fn modes() -> [InfoModel; 3] {
+        [
+            InfoModel { keyed: true, ..Default::default() },
+            InfoModel { two_sided: true, ..Default::default() },
+            InfoModel { keyed: true, two_sided: true, sharp: true },
+        ]
+    }
+
+    #[test]
+    fn opponent_models_play_full_games_legally() {
+        for info in modes() {
+            for threads in [1, 2] {
+                let agent = ISMCTSAgent::new("t".into(), Budget::Iterations(64)).with_threads(threads).with_info(info);
+                let mut env = BriscolaEnv::new();
+                while !env.done {
+                    let a = agent.select_action(env.get_obs());
+                    assert!(env.get_legal_actions().contains(&a));
+                    env.step(a);
+                }
+            }
+        }
+    }
+
+    /// Two-sided: our moves learn only in "ours" iterations, the opponent's only in
+    /// "theirs" ones; keyed opponent statistics replace the shared ones.
+    #[test]
+    fn each_side_learns_only_in_its_own_iterations() {
+        let mut env = BriscolaEnv::new();
+        for _ in 0..6 {
+            env.step(BriscolaAction::Card0);
+        }
+        let obs = env.get_obs();
+        let me = obs.current_player_id;
+        for info in modes() {
+            let p = Params { info, ..params() };
+            let tree = search(&obs, Budget::Iterations(1001), Instant::now(), p);
+            let ours: u32 = tree.root_stats().iter().map(|s| s.visits).sum();
+            assert_eq!(ours, if info.two_sided { 501 } else { 1001 }, "{:?}", info);
+            let opp_shared: u32 = tree.nodes.iter().filter(|n| n.mover != me && n.card != NO_CARD).map(|n| n.s.visits).sum();
+            let opp_keyed: u32 = tree.keyed.values().map(|s| s.visits).sum();
+            if info.keyed {
+                // every keyed visit is also a shared one (the shared statistics are the prior)
+                assert_eq!(opp_shared, opp_keyed, "keyed and shared opponent visits agree");
+                assert!(opp_keyed > 0);
+            }
+            assert!(tree.keyed.keys().all(|&(_, m, c)| m & (1 << c) != 0), "a keyed move is a card of the keyed hand");
+        }
+    }
+
+    /// Keyed opponents start each new hand from the shared statistics, so iterations
+    /// still reach deep: a keyed tree is about as large as an unkeyed one (each iteration
+    /// adds one node), not cut off at the opponent's first decision.
+    #[test]
+    fn keyed_search_still_grows_deep() {
+        let obs = BriscolaEnv::new().get_obs();
+        let depth = |t: &Tree| {
+            let mut d = vec![0usize; t.nodes.len()];
+            for i in 0..t.nodes.len() {
+                for &c in &t.nodes[i].children {
+                    d[c] = d[i] + 1;
+                }
+            }
+            t.nodes.iter().zip(&d).filter(|(n, _)| n.s.visits > 0).map(|(_, &x)| x).max().unwrap_or(0)
+        };
+        let plain = crate::rng::scoped(1, || search(&obs, Budget::Iterations(5000), Instant::now(), params()));
+        let p = Params { info: InfoModel { keyed: true, ..Default::default() }, ..params() };
+        let keyed = crate::rng::scoped(1, || search(&obs, Budget::Iterations(5000), Instant::now(), p));
+        assert!(depth(&keyed) + 1 >= depth(&plain), "keyed depth {} vs plain {}", depth(&keyed), depth(&plain));
+    }
+
+    /// With the deck empty nothing is hidden: the honest variants must still find
+    /// result-optimal endgame moves.
+    #[test]
+    fn opponent_models_keep_endgame_moves_result_optimal() {
+        use crate::agents::algorithms::minimax::action_values;
+        for info in modes() {
+            let agent = ISMCTSAgent::new("t".into(), Budget::Iterations(4000)).with_info(info);
+            let mut checked = 0;
+            while checked < 15 {
+                let mut env = BriscolaEnv::new();
+                while !env.dealer.deck.is_empty() {
+                    env.step(BriscolaAction::Card0);
+                }
+                for _ in 0..crate::rng::random_range(0..4) {
+                    env.step(BriscolaAction::Card0);
+                }
+                let values = action_values(&env);
+                let best = values.iter().map(|&(_, v)| v.signum()).max().unwrap();
+                let worst = values.iter().map(|&(_, v)| v.signum()).min().unwrap();
+                if best == worst {
+                    continue;
+                }
+                let chosen = agent.select_action(env.get_obs());
+                let chosen_value = values.iter().find(|&&(a, _)| a == chosen).unwrap().1;
+                assert_eq!(chosen_value.signum(), best, "{:?}: values {:?}, chose {:?}", info, values, chosen);
+                checked += 1;
+            }
         }
     }
 
