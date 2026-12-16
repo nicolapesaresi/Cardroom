@@ -306,19 +306,19 @@ mod tests {
         let agents: Vec<Box<dyn BriscolaAgent>> = vec![
             Box::new(ISMCTSAgent::new("i".into(), Budget::Iterations(100)).with_belief(Arc::new(Flat), 0.1).with_threads(2)),
             Box::new(AzAgent::new("a".into(), Arc::new(Uniform), Budget::Iterations(50), AzParams::default()).with_belief(Arc::new(Flat), 0.1)),
-            // both sides' beliefs: our root sampler and the opponent's view of our hand
+            // beliefs with keyed opponent statistics
             Box::new(
                 ISMCTSAgent::new("i2".into(), Budget::Iterations(100))
                     .with_belief(Arc::new(Flat), 0.1)
                     .with_threads(2)
-                    .with_info(crate::agents::infoset::InfoModel { keyed: true, two_sided: true, sharp: false }),
+                    .with_info(crate::agents::infoset::InfoModel { keyed: true }),
             ),
             Box::new(
                 AzAgent::new(
                     "a2".into(),
                     Arc::new(Uniform),
                     Budget::Iterations(50),
-                    AzParams { info: crate::agents::infoset::InfoModel { keyed: true, two_sided: true, sharp: true }, ..AzParams::default() },
+                    AzParams { info: crate::agents::infoset::InfoModel { keyed: true }, ..AzParams::default() },
                 )
                 .with_belief(Arc::new(Flat), 0.1),
             ),

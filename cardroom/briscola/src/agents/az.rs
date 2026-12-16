@@ -26,7 +26,7 @@ use std::sync::Arc;
 use super::algorithms::budget::Budget;
 use super::belief::{BeliefModel, HandSampler};
 use super::generic::BriscolaAgent;
-use super::infoset::{InfoModel, OppView, Pass, draw, mask};
+use super::infoset::{InfoModel, mask};
 use crate::env::encoding::{N_CARDS, action_for, canonical_id, encode, legal_mask};
 use crate::env::env::{BriscolaEnv, BriscolaObs};
 use crate::env::player::BriscolaAction;
@@ -231,9 +231,8 @@ impl Tree {
         eval.value(p.margin_weight)
     }
 
-    /// The move among the cards available in `env` (the mover's hand): PUCT if the mover
-    /// learns in this pass, else drawn from its average strategy (∝ visits + prior).
-    fn select(&mut self, node: usize, env: &BriscolaEnv, trump: crate::env::cards::BriscolaSuit, p: &AzParams, learn: bool) -> usize {
+    /// The move among the cards available in `env` (the mover's hand), by PUCT.
+    fn select(&mut self, node: usize, env: &BriscolaEnv, trump: crate::env::cards::BriscolaSuit, p: &AzParams) -> usize {
         let mover = env.current_player_id;
         let key = self.key(env, p);
         let hand: Vec<u8> = env.players[mover].hand.iter().map(|c| canonical_id(c, trump)).collect();
@@ -252,39 +251,28 @@ impl Tree {
         } else {
             prior.iter_mut().for_each(|x| *x = 1.0 / hand.len() as f32);
         }
-        let pick = if !learn {
-            let visits: Vec<f64> = hand.iter().map(|&c| self.edge(node, c, mover, key).visits as f64).collect();
-            let smooth = if p.info.sharp && visits.iter().sum::<f64>() > 0.0 { 0.0 } else { 1.0 };
-            let w: Vec<f64> = visits.iter().zip(&prior).map(|(v, &pr)| v + smooth * pr as f64).collect();
-            draw(&w)
-        } else {
-            if node == ROOT && p.dirichlet_eps > 0.0 {
-                for (k, &c) in hand.iter().enumerate() {
-                    prior[k] = (1.0 - p.dirichlet_eps) * prior[k] + p.dirichlet_eps * self.noise[c as usize];
-                }
-            }
-            let mut best = (0, f32::NEG_INFINITY);
+        if node == ROOT && p.dirichlet_eps > 0.0 {
             for (k, &c) in hand.iter().enumerate() {
-                let ch = self.edge(node, c, mover, key);
-                ch.avail += 1;
-                let q = if ch.visits > 0 { ch.q() } else { fpu };
-                let score = q + p.c_puct * prior[k] * (ch.avail as f32).sqrt() / (1.0 + ch.visits as f32);
-                if score > best.1 {
-                    best = (k, score);
-                }
+                prior[k] = (1.0 - p.dirichlet_eps) * prior[k] + p.dirichlet_eps * self.noise[c as usize];
             }
-            best.0
-        };
-        self.child(node, hand[pick], mover)
+        }
+        let mut best = (0, f32::NEG_INFINITY);
+        for (k, &c) in hand.iter().enumerate() {
+            let ch = self.edge(node, c, mover, key);
+            ch.avail += 1;
+            let q = if ch.visits > 0 { ch.q() } else { fpu };
+            let score = q + p.c_puct * prior[k] * (ch.avail as f32).sqrt() / (1.0 + ch.visits as f32);
+            if score > best.1 {
+                best = (k, score);
+            }
+        }
+        self.child(node, hand[best.0], mover)
     }
 
-    /// Backs `value` (from `perspective`) up the path, for the movers learning in `pass`.
-    fn backprop(&mut self, path: &[Step], value: f32, perspective: usize, pass: Pass) {
+    /// Backs `value` (from `perspective`) up the path.
+    fn backprop(&mut self, path: &[Step], value: f32, perspective: usize) {
         for &(id, keyed) in path {
             let mover = self.nodes[id].mover;
-            if id != ROOT && !pass.learns(mover, self.root_player) {
-                continue;
-            }
             let v = if mover == perspective { value } else { -value };
             let n = &mut self.nodes[id];
             n.visits += 1;
@@ -337,12 +325,6 @@ struct Sim {
     path: Vec<Step>,
     /// The current node's priors were just re-evaluated: select now.
     priors_done: bool,
-    pass: Pass,
-    /// Our hand was re-dealt from the opponent's view (or needs no re-deal).
-    redealt: bool,
-    /// Our hand is fictitious (re-dealt while cards were hidden): our nodes' evaluations
-    /// give values only, never priors (they would be priors for cards we don't hold).
-    fake_hand: bool,
 }
 
 enum State {
@@ -357,7 +339,7 @@ enum State {
 /// (returning the encoded observation) and `provide` hands the evaluation back. This
 /// lets one thread interleave many searches and evaluate their leaves in one batch,
 /// while each search stays strictly sequential. `search` runs one to completion.
-pub struct Search<'a> {
+pub struct Search {
     tree: Tree,
     obs: BriscolaObs,
     params: AzParams,
@@ -366,10 +348,9 @@ pub struct Search<'a> {
     state: State,
     waiting: bool,
     sampler: Option<HandSampler>,
-    view: OppView<'a>,
 }
 
-impl<'a> Search<'a> {
+impl Search {
     /// Starts a search from `obs` (the searcher's observation). Uses the thread's RNG
     /// for determinizations and noise, here and in `request`/`provide`.
     pub fn new(obs: &BriscolaObs, budget: Budget, params: AzParams) -> Self {
@@ -383,15 +364,7 @@ impl<'a> Search<'a> {
             state: State::Root(env_from_obs(obs)),
             waiting: false,
             sampler: None,
-            view: OppView::new(None, 0.0),
         }
-    }
-
-    /// The opponent's view of our hand in two-sided search (`params.info.two_sided`):
-    /// beliefs from `model` mixed with uniform at `eps` (uniform without a model).
-    pub fn with_opponent_view(mut self, model: Option<&'a dyn BeliefModel>, eps: f64) -> Self {
-        self.view = OppView::new(model, eps);
-        self
     }
 
     /// Determinizations from `sampler` (built for this search's root observation).
@@ -425,47 +398,26 @@ impl<'a> Search<'a> {
                     if !self.clock.tick() {
                         return None;
                     }
-                    let pass = Pass::of(p.info, self.sims);
                     self.sims += 1;
                     let env = self.determinize();
-                    self.state = State::Running(Sim {
-                        env,
-                        node: ROOT,
-                        path: vec![(ROOT, None)],
-                        priors_done: false,
-                        pass,
-                        redealt: pass != Pass::Theirs,
-                        fake_hand: false,
-                    });
+                    self.state = State::Running(Sim { env, node: ROOT, path: vec![(ROOT, None)], priors_done: false });
                 }
                 State::Running(sim) => {
                     if sim.env.done {
                         let value = terminal_value(&sim.env, 0, p.margin_weight);
                         let path = std::mem::take(&mut sim.path);
-                        self.tree.backprop(&path, value, 0, sim.pass);
+                        self.tree.backprop(&path, value, 0);
                         self.state = State::Idle;
                         continue;
                     }
                     let mover = sim.env.current_player_id;
-                    if !sim.redealt && mover != self.tree.root_player {
-                        let hand = mask(sim.env.players[mover].hand.iter().map(|c| canonical_id(c, trump)));
-                        sim.fake_hand = !sim.env.dealer.deck.is_empty();
-                        sim.env = self.view.redeal(&sim.env, sim.node, hand);
-                        sim.redealt = true;
-                    }
                     let key = self.tree.key(&sim.env, &p);
                     let evals = self.tree.evals(sim.node, key);
-                    let need = if sim.fake_hand && mover == self.tree.root_player {
-                        self.tree.nodes[sim.node].seen == 0 // a leaf value, no priors
-                    } else {
-                        evals == 0 || (sim.node != ROOT && evals < p.prior_evals && !sim.priors_done)
-                    };
-                    if need {
+                    if evals == 0 || (sim.node != ROOT && evals < p.prior_evals && !sim.priors_done) {
                         self.waiting = true;
                         return Some(encode(&sim.env.get_obs()));
                     }
-                    let learn = sim.pass.learns(mover, self.tree.root_player);
-                    let child = self.tree.select(sim.node, &sim.env, trump, &p, learn);
+                    let child = self.tree.select(sim.node, &sim.env, trump, &p);
                     let card = self.tree.nodes[child].card;
                     let slot =
                         sim.env.players[mover].hand.iter().position(|c| canonical_id(c, trump) == card).expect("card in hand");
@@ -493,15 +445,10 @@ impl<'a> Search<'a> {
                 // the simulation ends only at a public node never evaluated before: a new hand
                 // key (keyed opponent) or a first real-hand evaluation only adds priors
                 let first = self.tree.nodes[sim.node].seen == 0;
-                let value = if sim.fake_hand && sim.env.current_player_id == self.tree.root_player {
-                    self.tree.nodes[sim.node].seen += 1;
-                    eval.value(p.margin_weight)
-                } else {
-                    self.tree.apply(sim.node, &sim.env, eval, &p)
-                };
+                let value = self.tree.apply(sim.node, &sim.env, eval, &p);
                 if first {
                     let mover = sim.env.current_player_id;
-                    self.tree.backprop(&sim.path, value, mover, sim.pass);
+                    self.tree.backprop(&sim.path, value, mover);
                 } else {
                     sim.priors_done = true;
                     self.state = State::Running(sim);
@@ -566,8 +513,7 @@ impl AzAgent {
 impl BriscolaAgent for AzAgent {
     fn select_action(&self, obs: BriscolaObs) -> BriscolaAction {
         let sampler = self.belief.as_ref().map(|(m, eps)| super::ismcts::root_sampler(&obs, m.as_ref(), *eps));
-        let mut s = Search::new(&obs, self.budget, self.params)
-            .with_opponent_view(self.belief.as_ref().map(|(m, _)| m.as_ref()), self.belief.as_ref().map_or(0.0, |b| b.1));
+        let mut s = Search::new(&obs, self.budget, self.params);
         if let Some(sampler) = sampler {
             s = s.with_sampler(sampler);
         }
@@ -676,37 +622,29 @@ mod tests {
         assert_eq!(r.visits.iter().sum::<u32>(), 200);
     }
 
-    /// Two-sided search: only "ours" simulations update our root moves; keyed opponents
-    /// get priors per hand; full games stay legal in every mode.
+    /// Keyed opponents get priors per hand; every simulation updates our root moves and
+    /// full games stay legal.
     #[test]
-    fn opponent_models_search_legally_and_learn_on_their_side() {
-        use crate::agents::infoset::InfoModel;
-        let modes = [
-            InfoModel { keyed: true, ..Default::default() },
-            InfoModel { two_sided: true, ..Default::default() },
-            InfoModel { keyed: true, two_sided: true, sharp: true },
-        ];
-        for info in modes {
-            let p = AzParams { info, ..Default::default() };
-            let env = position(6, 3);
-            let obs = env.get_obs();
-            let r = search(&obs, &Uniform, Budget::Iterations(401), &p);
-            let ours: u32 = r.visits.iter().sum();
-            assert_eq!(ours, if info.two_sided { 201 } else { 401 }, "{:?}", info);
-            for (i, &v) in r.visits.iter().enumerate() {
-                assert!(v == 0 || legal_mask(&obs)[i]);
-            }
-            let agent = AzAgent::new("t".into(), Arc::new(Uniform), Budget::Iterations(48), p);
-            let mut env = BriscolaEnv::new();
-            while !env.done {
-                let a = agent.select_action(env.get_obs());
-                assert!(env.get_legal_actions().contains(&a));
-                env.step(a);
-            }
+    fn keyed_searches_legally() {
+        let p = AzParams { info: InfoModel { keyed: true }, ..Default::default() };
+        let env = position(6, 3);
+        let obs = env.get_obs();
+        let r = search(&obs, &Uniform, Budget::Iterations(401), &p);
+        let ours: u32 = r.visits.iter().sum();
+        assert_eq!(ours, 401);
+        for (i, &v) in r.visits.iter().enumerate() {
+            assert!(v == 0 || legal_mask(&obs)[i]);
+        }
+        let agent = AzAgent::new("t".into(), Arc::new(Uniform), Budget::Iterations(48), p);
+        let mut env = BriscolaEnv::new();
+        while !env.done {
+            let a = agent.select_action(env.get_obs());
+            assert!(env.get_legal_actions().contains(&a));
+            env.step(a);
         }
     }
 
-    fn run(obs: &BriscolaObs, sims: usize, p: AzParams) -> Search<'static> {
+    fn run(obs: &BriscolaObs, sims: usize, p: AzParams) -> Search {
         let mut s = Search::new(obs, Budget::Iterations(sims), p);
         while let Some(x) = s.request() {
             s.provide(&Uniform.evaluate(&x));
@@ -714,45 +652,13 @@ mod tests {
         s
     }
 
-    /// Two-sided search never gives our nodes priors from a re-dealt (fictitious) hand:
-    /// after our root lead and the opponent's reply, the two cards we kept are in our hand
-    /// in every real world, so each of our evaluated decisions there has priors for both.
-    #[test]
-    fn two_sided_priors_come_from_our_real_hand() {
-        use crate::agents::infoset::InfoModel;
-        let env = position(0, 4); // we lead the first trick
-        let obs = env.get_obs();
-        let me = obs.current_player_id;
-        let mine: Vec<u8> = obs.player.hand.iter().map(|c| canonical_id(c, obs.briscola)).collect();
-        let p = AzParams { info: InfoModel { two_sided: true, ..Default::default() }, ..Default::default() };
-        let s = crate::rng::scoped(9, || run(&obs, 2000, p));
-        let t = &s.tree;
-        let mut checked = 0;
-        for &lead in &t.nodes[ROOT].children {
-            let kept: Vec<u8> = mine.iter().copied().filter(|&c| c != t.nodes[lead].card).collect();
-            for &reply in &t.nodes[lead].children {
-                let ours: Vec<&Node> =
-                    t.nodes[reply].children.iter().map(|&c| &t.nodes[c]).filter(|n| n.mover == me).collect();
-                if t.nodes[reply].evals == 0 || ours.is_empty() {
-                    continue; // not evaluated with our real hand yet, or the opponent leads
-                }
-                for &c in &kept {
-                    assert!(ours.iter().any(|n| n.card == c && n.prior_n > 0), "kept card {} has no prior", c);
-                }
-                checked += 1;
-            }
-        }
-        assert!(checked > 5, "only {} nodes checked", checked);
-    }
-
     /// Keyed opponents get priors per hand without ending the simulation: the tree grows
     /// below the opponent's first decision as deep as an unkeyed one (not a 1-ply search).
     #[test]
     fn keyed_search_still_grows_deep() {
-        use crate::agents::infoset::InfoModel;
         let obs = position(2, 5).get_obs();
         let plain = crate::rng::scoped(1, || run(&obs, 800, AzParams::default()));
-        let keyed_p = AzParams { info: InfoModel { keyed: true, ..Default::default() }, ..Default::default() };
+        let keyed_p = AzParams { info: InfoModel { keyed: true }, ..Default::default() };
         let keyed = crate::rng::scoped(1, || run(&obs, 800, keyed_p));
         let depth = |t: &Tree| {
             let mut d = vec![0usize; t.nodes.len()];

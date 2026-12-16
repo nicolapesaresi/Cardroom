@@ -7,8 +7,8 @@ use super::random::RandomAgent;
 use crate::agents::human::HumanAgent;
 
 pub const AVAILABLE: &str = "human, bot, random, mcts[:<budget>][:c=X][:t=N], \
-ismcts[:<budget>][:c=X][:mw=Y][:t=N][:belief=<model.onnx>][:be=E][:keyed][:two][:sharp], ismcts-bot[...same as ismcts], \
-net:<model.onnx>, az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:keyed][:two][:sharp]";
+ismcts[:<budget>][:c=X][:mw=Y][:t=N][:belief=<model.onnx>][:be=E][:keyed], ismcts-bot[...same as ismcts], \
+net:<model.onnx>, az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:keyed]";
 
 /// Default weight of the uniform hand mixed into belief-weighted determinization.
 pub const DEFAULT_BELIEF_EPS: f64 = 0.1;
@@ -24,7 +24,7 @@ struct SearchSpec {
     /// Belief model (ONNX with a `belief` output) and the uniform-hand weight.
     belief: Option<String>,
     belief_eps: Option<f64>,
-    /// `keyed` / `two`: opponent modelling (`agents::infoset`).
+    /// `keyed`: opponent modelling (`agents::infoset`).
     info: super::infoset::InfoModel,
 }
 
@@ -62,8 +62,6 @@ impl SearchSpec {
                 }
                 Some((k, _)) => return Err(format!("unknown setting '{}'", k)),
                 None if allow_mw && *part == "keyed" => spec.info.keyed = true,
-                None if allow_mw && *part == "two" => spec.info.two_sided = true,
-                None if allow_mw && *part == "sharp" => spec.info.sharp = true,
                 None if spec.budget.is_none() => {
                     spec.budget = Some(Budget::parse(part).ok_or(format!(
                         "bad budget '{}': use N (iterations) or Nms (milliseconds), N > 0",
@@ -98,8 +96,6 @@ impl SearchSpec {
         }
         if let Some(e) = self.belief_eps { push(format!("be{}", e)); }
         if self.info.keyed { push("keyed".into()); }
-        if self.info.two_sided { push("two".into()); }
-        if self.info.sharp { push("sharp".into()); }
         out
     }
 }
@@ -235,8 +231,8 @@ mod tests {
     #[case("ismcts:c=1.4", "ISMCTSc1.4")]
     #[case("ismcts:200ms:t=4", "ISMCTS200ms:t4")]
     #[case("mcts:500:c=1", "MCTS500:c1")]
-    #[case("ismcts:300:keyed:two", "ISMCTS300:keyed:two")]
-    #[case("ismcts:two", "ISMCTStwo")]
+    #[case("ismcts:300:keyed", "ISMCTS300:keyed")]
+    #[case("ismcts:keyed", "ISMCTSkeyed")]
     fn cli_names_build_the_right_agent(#[case] spec: &str, #[case] name: &str) {
         assert_eq!(make_agent(spec).name(), name);
     }
@@ -248,6 +244,8 @@ mod tests {
     #[case("ismcts:c=abc")]
     #[case("ismcts:t=0")]
     #[case("ismcts:foo=1")]
+    #[case("ismcts:300:two")]
+    #[case("ismcts:300:sharp")]
     #[case("nope")]
     #[case("net")]
     #[case("net:/no/such/model.onnx")]

@@ -320,7 +320,7 @@ enum OwnedPlayer {
 }
 
 impl OwnedPlayer {
-    /// `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:oracle=λ][:keyed][:two][:sharp]`, `cheat-hand:N`,
+    /// `az:<model.onnx>[:sims][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:oracle=λ][:keyed]`, `cheat-hand:N`,
     /// `cheat-all:N`, or any agent spec.
     fn parse(spec: &str) -> PyResult<Self> {
         use briscola::agents::algorithms::budget::Budget;
@@ -337,8 +337,6 @@ impl OwnedPlayer {
                 for part in parts {
                     match part.split_once('=') {
                         None if part == "keyed" => p.info.keyed = true,
-                        None if part == "two" => p.info.two_sided = true,
-                        None if part == "sharp" => p.info.sharp = true,
                         None => sims = part.parse().map_err(|_| bad(format!("bad sims '{}'", part)))?,
                         Some(("c", v)) => p.c_puct = v.parse().map_err(|_| bad(format!("bad c '{}'", v)))?,
                         Some(("mw", v)) => p.margin_weight = v.parse().map_err(|_| bad(format!("bad mw '{}'", v)))?,

@@ -146,13 +146,13 @@ struct Pending {
     result: SearchResult,
 }
 
-struct Slot<'a> {
+struct Slot {
     game: u32,
     a_seat: usize,
     stream: rng::Stream,
     env: BriscolaEnv,
     /// The search of the AZ player to move, with its full-search flag.
-    search: Option<(Search<'a>, bool)>,
+    search: Option<(Search, bool)>,
     ply: usize,
     pending: Vec<Pending>,
     full_searches: u32,
@@ -170,7 +170,7 @@ impl<'a> Games<'a> {
         &self.players[usize::from(seat != slot.a_seat)]
     }
 
-    fn start(&self, game: u32) -> Slot<'a> {
+    fn start(&self, game: u32) -> Slot {
         let mut stream = rng::stream(rng::derive(self.seed, &[game as u64]));
         let (env, a_seat) = if self.paired {
             // both games of a deal share the deck (seat 0 leads), player A's seat swapped
@@ -186,7 +186,7 @@ impl<'a> Games<'a> {
 
     /// Advances `slot` until an AZ search needs the network (returns the observation and
     /// which player's network) or the game ends (`None`).
-    fn advance(&self, slot: &mut Slot<'a>) -> Option<(Vec<f32>, usize)> {
+    fn advance(&self, slot: &mut Slot) -> Option<(Vec<f32>, usize)> {
         let mut stream = std::mem::replace(&mut slot.stream, rng::stream(0));
         let out = rng::using(&mut stream, || {
             loop {
@@ -220,8 +220,6 @@ impl<'a> Games<'a> {
                                 // one belief evaluation per move, at the root (not batched)
                                 search = search.with_sampler(crate::agents::ismcts::root_sampler(&obs, model, eps));
                             }
-                            // two-sided search: the opponent's view of our hand (uniform without a model)
-                            search = search.with_opponent_view(belief.map(|(m, _)| m), belief.map_or(0.0, |(_, e)| e));
                             slot.search = Some((search, full));
                         }
                         let (search, full) = slot.search.as_mut().expect("search just set");
