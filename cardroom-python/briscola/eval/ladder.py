@@ -4,7 +4,8 @@
         --player az=az:runs/x/best.onnx:800 --player bot=bot --player i30k=ismcts:30000 \\
         --player cheat_hand=cheat-hand:30000 --extra i100k=ismcts:100000:i30k
 
-Specs: az:<onnx>[:sims][:c=][:mw=][:pe=], net:<onnx>, cheat-hand:N / cheat-all:N
+Specs: az:<onnx>[:sims][:c=][:mw=][:pe=][:belief=<onnx>][:be=], net:<onnx>,
+ismcts:N[:belief=<onnx>][:be=], cheat-hand:N / cheat-all:N
 (see the opponent's hand / the whole deal: references only), any agent spec.
 Paths are repo-relative. Results: runs/<name>/metrics.jsonl, results.md.
 """
@@ -22,14 +23,16 @@ from ..train.az import match_score
 
 
 def resolve(spec: str) -> str:
-    """Make model paths in az:/net: specs absolute (repo-relative input)."""
+    """Make model paths in az:/net: specs and belief=<path> options absolute (repo-relative input)."""
+    def absolute(path: str) -> str:
+        return path if path.startswith("/") else str(REPO_ROOT / path)
+
     kind, _, rest = spec.partition(":")
-    if kind in ("az", "net") and rest:
-        path, *opts = rest.split(":")
-        if not path.startswith("/"):
-            path = str(REPO_ROOT / path)
-        return ":".join([kind, path, *opts])
-    return spec
+    parts = rest.split(":") if rest else []
+    if kind in ("az", "net") and parts:
+        parts[0] = absolute(parts[0])
+    parts = [f"belief={absolute(p[7:])}" if p.startswith("belief=") else p for p in parts]
+    return ":".join([kind, *parts]) if parts else spec
 
 
 def elo(recs: list[dict], names: list[str], anchor: str) -> dict[str, float]:
@@ -57,9 +60,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rounds", type=int, default=500, help="paired deals per match")
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--anchor", default="bot")
+    ap.add_argument("--no-round-robin", action="store_true", help="play only the --extra matches")
     args = ap.parse_args(argv)
     players = dict(p.split("=", 1) for p in args.player)
-    pairs = [(a, b) for i, a in enumerate(players) for b in list(players)[i + 1:]]
+    pairs = [] if args.no_round_robin else [(a, b) for i, a in enumerate(players) for b in list(players)[i + 1:]]
     for e in args.extra:
         name, spec = e.split("=", 1)
         spec, _, opp = spec.rpartition(":")
