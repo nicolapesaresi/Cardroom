@@ -164,7 +164,7 @@ pub fn encode_into(obs: &BriscolaObs, out: &mut [f32]) {
 
     // The face-up trump card is visible under the deck and is the last card dealt.
     // Once the deck is empty nothing is hidden: every unseen card is in the opponent's hand.
-    if let Some(face_up) = &obs.briscola_spy {
+    if let Some(face_up) = &obs.spy_in_deck() {
         let id = canonical_id(face_up, trump);
         cards[row(id) + col::IS_FACE_UP_TRUMP] = 1.0;
         set_loc(cards, id, col::LOC_DECK_FACE_UP);
@@ -285,7 +285,7 @@ mod tests {
 
                 // face-up trump card and the opponent's hand once the deck is empty
                 let face_up: Vec<usize> = (0..N_CARDS).filter(|&i| at(&enc, i, col::IS_FACE_UP_TRUMP) == 1.0).collect();
-                assert_eq!(face_up, obs.briscola_spy.iter().map(cid).collect::<Vec<_>>());
+                assert_eq!(face_up, obs.spy_in_deck().iter().map(cid).collect::<Vec<_>>());
                 let opp_known: Vec<usize> = (0..N_CARDS).filter(|&i| at(&enc, i, col::LOC_OPP_KNOWN) == 1.0).collect();
                 if obs.cards_in_deck == 0 {
                     let mut opp: Vec<usize> = env.players[1 - me].hand.iter().map(cid).collect();

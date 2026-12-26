@@ -116,7 +116,7 @@ impl HandSampler {
     /// A determinization of `obs` (the root observation) with a sampled opponent hand.
     pub fn determinize(&self, obs: &BriscolaObs) -> BriscolaEnv {
         let mut env = env_from_obs(obs);
-        if self.k == 0 || obs.briscola_spy.is_none() {
+        if self.k == 0 || obs.spy_in_deck().is_none() {
             return env; // nothing hidden
         }
         let trump = obs.briscola;
@@ -168,10 +168,10 @@ pub fn oracle_probs(env: &BriscolaEnv, lambda: f64) -> [f32; N_CARDS] {
 fn unseen_ids(obs: &BriscolaObs) -> Vec<u8> {
     let trump = obs.briscola;
     let mut known = [false; N_CARDS];
-    for c in obs.played_cards_history.iter().chain(&obs.player.hand).chain(obs.briscola_spy.iter()) {
+    for c in obs.played_cards_history.iter().chain(&obs.player.hand).chain(obs.spy_in_deck().iter()) {
         known[canonical_id(c, trump) as usize] = true;
     }
-    if obs.briscola_spy.is_none() {
+    if obs.spy_in_deck().is_none() {
         return vec![]; // deck empty: the opponent's hand is determined
     }
     (0..N_CARDS as u8).filter(|&c| !known[c as usize]).collect()
@@ -179,7 +179,7 @@ fn unseen_ids(obs: &BriscolaObs) -> Vec<u8> {
 
 /// Opponent cards hidden among the unseen ones (its whole hand while the deck is not empty).
 fn opponent_hidden(obs: &BriscolaObs) -> usize {
-    if obs.briscola_spy.is_none() {
+    if obs.spy_in_deck().is_none() {
         return 0;
     }
     40 - obs.played_cards_history.len() - obs.player.hand.len() - obs.cards_in_deck
@@ -212,7 +212,7 @@ mod tests {
                 assert_eq!(d.players[opp].hand.len(), env.players[opp].hand.len());
                 assert_eq!(d.dealer.deck.len(), env.dealer.deck.len());
                 assert_eq!(d.players[obs.current_player_id].hand, obs.player.hand);
-                if let Some(spy) = obs.briscola_spy {
+                if let Some(spy) = obs.spy_in_deck() {
                     assert_eq!(d.dealer.deck[0], spy);
                 }
                 for c in &d.players[opp].hand {
@@ -365,7 +365,7 @@ mod tests {
     fn nothing_is_resampled_once_the_deck_is_empty() {
         let env = mid_game(34);
         let obs = env.get_obs();
-        assert!(obs.briscola_spy.is_none());
+        assert!(obs.spy_in_deck().is_none());
         let s = HandSampler::new(&obs, &[0.5; N_CARDS], 0.1);
         let d = s.determinize(&obs);
         let opp = 1 - obs.current_player_id;

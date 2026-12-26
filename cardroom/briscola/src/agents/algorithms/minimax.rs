@@ -6,7 +6,7 @@ use crate::env::utils::env_from_obs;
 ///
 /// Once the deck is empty there is no more drawing, so the observation maps to a
 /// single, fully determined state: `env_from_obs` reconstructs the opponent's hand
-/// exactly (see `BriscolaObs::briscola_spy == None`). From there the game is a
+/// exactly (see `BriscolaObs::spy_in_deck() == None`). From there the game is a
 /// finite, perfect-information, zero-sum game over the remaining (at most three)
 /// rounds, which we can solve optimally.
 ///

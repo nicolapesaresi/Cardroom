@@ -48,7 +48,10 @@ pub struct BriscolaObs {
     pub played_cards_history: Vec<BriscolaCard>,
     pub turn_history: Vec<usize>,
     pub briscola: BriscolaSuit,
-    pub briscola_spy: Option<BriscolaCard>,
+    /// The face-up trump card (the last card dealt). Public for the whole game: under the
+    /// deck while `cards_in_deck > 0` (see [`spy_in_deck`](Self::spy_in_deck)), then in the
+    /// hand of whoever drew it, then played.
+    pub briscola_spy: BriscolaCard,
     pub cards_in_deck: usize,
     pub cards_on_table: Vec<BriscolaCard>,
     pub current_player_id: usize,
@@ -74,6 +77,13 @@ pub struct BriscolaEnv {
 impl Default for BriscolaEnv {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl BriscolaObs {
+    /// The face-up trump while it still lies under the deck; `None` once it has been drawn.
+    pub fn spy_in_deck(&self) -> Option<BriscolaCard> {
+        (self.cards_in_deck > 0).then_some(self.briscola_spy)
     }
 }
 
@@ -254,7 +264,7 @@ impl BriscolaEnv {
             played_cards_history: self.played_cards_history.clone(),
             turn_history: self.turn_history.clone(),
             briscola: self.dealer.briscola,
-            briscola_spy: self.dealer.deck.first().cloned(),
+            briscola_spy: self.dealer.briscola_spy,
             cards_in_deck: self.dealer.deck.len(),
             cards_on_table: self.cards_on_table.clone(),
             current_player_id: self.current_player_id,
@@ -413,6 +423,23 @@ mod tests {
         assert_eq!(env.current_player_id, expected);
     }
 
+    /// `briscola_spy` is the face-up card for the whole game; `spy_in_deck` only while it
+    /// lies under the deck (exactly the old `Option` field).
+    #[test]
+    fn briscola_spy_stays_the_face_up_card_all_game() {
+        let mut env = BriscolaEnv::new();
+        let face_up = env.dealer.deck[0];
+        while !env.done {
+            let obs = env.get_obs();
+            assert_eq!(obs.briscola_spy, face_up);
+            assert_eq!(obs.spy_in_deck(), env.dealer.deck.first().cloned());
+            let legal = env.get_legal_actions();
+            env.step(*crate::rng::choose(&legal).unwrap());
+        }
+        assert_eq!(env.get_obs().briscola_spy, face_up);
+        assert!(env.get_obs().spy_in_deck().is_none());
+    }
+
     fn play_steps(env: &mut BriscolaEnv, n: usize) {
         for _ in 0..n {
             if !env.done { env.step(BriscolaAction::Card0); }
@@ -504,7 +531,7 @@ mod tests {
             }
         }
 
-        if let Some(spy) = env.get_obs().briscola_spy {
+        if let Some(spy) = env.get_obs().spy_in_deck() {
             assert_eq!(clone.dealer.deck[0], spy);
         } else {
             assert!(clone.dealer.deck.is_empty());

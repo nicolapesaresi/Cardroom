@@ -45,7 +45,7 @@ pub fn env_from_obs(obs: &BriscolaObs) -> BriscolaEnv {
         .map(|c| (c.face, c.suit))
         .collect();
 
-    let (opponent_hand, deck) = match &obs.briscola_spy {
+    let (opponent_hand, deck) = match &obs.spy_in_deck() {
         Some(spy) => {
             // Deck has cards: spy stays fixed at deck[0]; remaining unknowns are randomized.
             let spy_id = (spy.face, spy.suit);
@@ -99,7 +99,7 @@ pub fn env_from_obs(obs: &BriscolaObs) -> BriscolaEnv {
         done: obs.done,
         played_cards_history: obs.played_cards_history.clone(),
         turn_history: obs.turn_history.clone(),
-        dealer: BriscolaDealer { deck, briscola },
+        dealer: BriscolaDealer { deck, briscola, briscola_spy: obs.briscola_spy },
         cards_on_table: obs.cards_on_table.clone(),
         current_player_id,
         turn_order: obs.turn_order.clone(),
@@ -214,7 +214,7 @@ mod tests {
         }
 
         // When deck is non-empty, spy is preserved at deck[0].
-        if let Some(spy) = &obs.briscola_spy {
+        if let Some(spy) = &obs.spy_in_deck() {
             assert_eq!(&clone.dealer.deck[0], spy);
         } else {
             assert!(clone.dealer.deck.is_empty());
@@ -231,7 +231,7 @@ mod tests {
         play_steps(&mut env, steps);
 
         assert_eq!(env.dealer.deck.len(), 0);
-        assert!(env.get_obs().briscola_spy.is_none());
+        assert!(env.get_obs().spy_in_deck().is_none());
 
         let state = env.get_state();
         let obs = env.get_obs();

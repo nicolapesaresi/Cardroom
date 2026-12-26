@@ -5,6 +5,8 @@ use super::cards::{BriscolaCard, BriscolaFace, BriscolaSuit};
 pub struct BriscolaDealer {
     pub deck: Vec<BriscolaCard>,
     pub briscola: BriscolaSuit,
+    /// The face-up trump card (the last card dealt), remembered after it is drawn.
+    pub briscola_spy: BriscolaCard,
 }
 
 impl Default for BriscolaDealer {
@@ -33,7 +35,7 @@ impl BriscolaDealer {
             }
         }
 
-        Self {deck, briscola}
+        Self { briscola_spy: deck[0], deck, briscola }
     }
 
     pub fn shuffle(&mut self) {
@@ -42,7 +44,7 @@ impl BriscolaDealer {
 
     pub fn from_deck(deck: Vec<BriscolaCard>) -> Self {
         let briscola = deck[0].suit;
-        Self { deck, briscola }
+        Self { briscola_spy: deck[0], deck, briscola }
     }
 
     pub fn deal(&mut self) -> BriscolaCard {

@@ -224,10 +224,10 @@ fn probe_game(
     while !env.done {
         let me = env.current_player_id;
         let obs = env.get_obs();
-        if obs.briscola_spy.is_some() {
+        if obs.spy_in_deck().is_some() {
             let id = |c: &BriscolaCard| canonical_id(c, trump);
             let known = crate::agents::algorithms::infoset::mask(
-                obs.played_cards_history.iter().chain(&obs.player.hand).chain(obs.briscola_spy.iter()).map(id),
+                obs.played_cards_history.iter().chain(&obs.player.hand).chain(obs.spy_in_deck().iter()).map(id),
             );
             let unseen = !known & ((1u64 << N_CARDS) - 1);
             let truth = crate::agents::algorithms::infoset::mask(env.players[1 - me].hand.iter().map(id));
