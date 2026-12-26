@@ -4,10 +4,11 @@
         --player az=az:runs/x/best.onnx:800 --player bot=bot --player i30k=ismcts:30000 \\
         --player cheat_hand=cheat-hand:30000 --extra i100k=ismcts:100000:i30k
 
-Specs: az:<onnx>[:sims][:c=][:mw=][:pe=][:belief=<onnx>][:be=], net:<onnx>,
+Specs: az:<onnx>[:sims][:c=][:mw=][:pe=][:belief=<onnx>][:be=], net:<onnx>, rebel:<onnx>[:iters][:mw=],
 ismcts:N[:belief=<onnx>][:be=], cheat-hand:N / cheat-all:N
 (see the opponent's hand / the whole deal: references only), any agent spec.
-Paths are repo-relative. Results: runs/<name>/metrics.jsonl, results.md.
+Paths are repo-relative. Results: runs/<name>/metrics.jsonl, results.md; every match's games
+(cards played) in games/, and the play analysis in analysis.md + figures/ (ladder_report.py).
 """
 import argparse
 import math
@@ -29,7 +30,7 @@ def resolve(spec: str) -> str:
 
     kind, _, rest = spec.partition(":")
     parts = rest.split(":") if rest else []
-    if kind in ("az", "net") and parts:
+    if kind in ("az", "net", "rebel") and parts:
         parts[0] = absolute(parts[0])
     parts = [f"belief={absolute(p[7:])}" if p.startswith("belief=") else p for p in parts]
     return ":".join([kind, *parts]) if parts else spec
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--anchor", default="bot")
     ap.add_argument("--no-round-robin", action="store_true", help="play only the --extra matches")
+    ap.add_argument("--endgames", type=int, default=1000, help="endgames per player vs minimax in the analysis (0 = skip)")
     args = ap.parse_args(argv)
     players = dict(p.split("=", 1) for p in args.player)
     pairs = [] if args.no_round_robin else [(a, b) for i, a in enumerate(players) for b in list(players)[i + 1:]]
@@ -76,6 +78,8 @@ def main(argv: list[str] | None = None) -> None:
         t = time.time()
         g = br.match_games(resolve(players[a]), resolve(players[b]), args.rounds, seed=args.seed + k)
         score, se, margin, rates = match_score(g)
+        (run.dir / "games").mkdir(exist_ok=True)
+        np.savez_compressed(run.dir / "games" / f"{a}__{b}.npz", **g)
         rec = {"a": a, "b": b, "score": round(score, 4), "score_se": round(se, 4), "margin": round(margin, 2),
                "win_rate": round(rates["win_rate"], 4), "draw_rate": round(rates["draw_rate"], 4),
                "games": len(g["game"]), "seconds": round(time.time() - t, 1)}
@@ -85,6 +89,8 @@ def main(argv: list[str] | None = None) -> None:
     run.finish({"matches": len(pairs)})
     run.close()
     print(report(run.dir, args.anchor))
+    from .ladder_report import report as analysis
+    print(analysis(run.dir, args.endgames))
 
 
 def report(run_dir, anchor: str = "bot") -> str:
