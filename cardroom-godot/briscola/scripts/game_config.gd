@@ -7,7 +7,8 @@ const MCTS := "MCTS"
 const ISMCTS := "ISMCTS"
 const AZ := "AlphaZero"
 const DMC := "DMC"
-const AGENTS := [HUMAN, RANDOM, BOT, MCTS, ISMCTS, AZ, DMC]
+const REBEL := "ReBeL"
+const AGENTS := [HUMAN, RANDOM, BOT, MCTS, ISMCTS, AZ, DMC, REBEL]
 
 # Network models (repo `models/briscola/`, see its README). Paths are outside the project:
 # fine when playing from the editor / `make play`, not in an exported game yet.
@@ -15,6 +16,12 @@ const MODELS := "res://../models/briscola/"
 const AZ_NET := "az_mlp_s_mw05.onnx"
 const AZ_BELIEF := "belief_B_mw05_tf.onnx"  # belief net B trained on AZ_NET's games
 const DMC_NET := "dmc_mlp_s_long_mw005.onnx"
+const REBEL_NET := "rebel_mw05.onnx"  # ReBeL value net (strongest agent, see the README)
+
+# ReBeL: CFR iterations per search (as evaluated) and network threads (one game at a time).
+# About 0.4 s per move on average, up to ~1.7 s in the first tricks (M5 Pro).
+const REBEL_ITERATIONS := 100
+const REBEL_THREADS := 4
 
 var p0_agent: String = HUMAN
 var p1_agent: String = RANDOM
@@ -54,6 +61,8 @@ func network_spec(player: int) -> String:
 			return spec
 		DMC:
 			return "net:" + _model(DMC_NET)
+		REBEL:
+			return "rebel:%s:%d:mw=0.5:t=%d" % [_model(REBEL_NET), REBEL_ITERATIONS, REBEL_THREADS]
 	return ""
 
 
@@ -71,6 +80,8 @@ func agent_label(player: int) -> String:
 		if a.keyed:
 			extras.append("keyed")
 		return "AlphaZero (%d sims%s)" % [a.simulations, "" if extras.is_empty() else ", " + ", ".join(extras)]
+	if agent == REBEL:
+		return "ReBeL (%d iterations)" % REBEL_ITERATIONS
 	if agent != ISMCTS:
 		return agent
 	var s: Dictionary = ismcts_settings[player]

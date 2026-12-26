@@ -65,12 +65,29 @@ func _ready() -> void:
 		var action: int
 		if agents[current] == null:
 			action = await human_action_selected
+		elif agents[current] is SpecAgentNode:
+			action = await _background_action(agents[current])
 		else:
 			await get_tree().create_timer(AI_DELAY).timeout
 			action = agents[current].select_action(env)
 		_disable_clickable()
 		await _animate_step(action)
 	await _show_result()
+
+
+## A network agent's move, searched on a background thread so the table keeps animating;
+## the move still takes at least AI_DELAY, like the other agents.
+func _background_action(agent: SpecAgentNode) -> int:
+	var start := Time.get_ticks_msec()
+	agent.start_action(env)
+	var action := -1
+	while action < 0:
+		await get_tree().process_frame
+		action = agent.poll_action()
+	var left := AI_DELAY - (Time.get_ticks_msec() - start) / 1000.0
+	if left > 0.0:
+		await get_tree().create_timer(left).timeout
+	return action
 
 
 func _make_agent_node(agent_name: String, player: int) -> Node:
@@ -86,7 +103,7 @@ func _make_agent_node(agent_name: String, player: int) -> Node:
 			var node := ISMCTSAgentNode.new()
 			node.configure(s.use_time, s.time_ms, s.iterations, s.bot_rollout, s.exploration, s.threads)
 			return node
-		GameConfig.AZ, GameConfig.DMC:
+		GameConfig.AZ, GameConfig.DMC, GameConfig.REBEL:
 			var node := SpecAgentNode.new()
 			var err: String = node.configure(GameConfig.network_spec(player))
 			assert(err == "", err)  # the menu checks this before starting

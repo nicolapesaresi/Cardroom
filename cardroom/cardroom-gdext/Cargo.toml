@@ -7,7 +7,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-# onnx: network agents (AlphaZero, DMC); ONNX Runtime is loaded at run time from
+# onnx: network agents (AlphaZero, DMC, ReBeL); ONNX Runtime is loaded at run time from
 # ORT_DYLIB_PATH (`make play` sets it)
 briscola = { path = "../briscola", features = ["onnx"] }
 godot = "0.5"

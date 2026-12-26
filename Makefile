@@ -15,7 +15,7 @@ import: build
 	echo "res://cardroom.gdextension" > $(CARDROOM_GODOT_ROOT)/.godot/extension_list.cfg
 	godot --headless --path $(CARDROOM_GODOT_ROOT) --import
 
-# run the godot game local without exporting; the network agents (AlphaZero, DMC) load
+# run the godot game local without exporting; the network agents (AlphaZero, DMC, ReBeL) load
 # ONNX Runtime from ORT_DYLIB_PATH (the onnxruntime Python package's library, see ort-path)
 play: import
 	ORT_DYLIB_PATH="$${ORT_DYLIB_PATH:-$$($(MAKE) -s ort-path)}" godot --path $(CARDROOM_GODOT_ROOT)
