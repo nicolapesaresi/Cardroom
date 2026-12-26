@@ -31,6 +31,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(match_games, m)?)?;
     m.add_function(wrap_pyfunction!(posterior_probe, m)?)?;
     m.add_function(wrap_pyfunction!(permute_suits, m)?)?;
+    m.add_function(wrap_pyfunction!(rebel_self_play, m)?)?;
+    m.add_function(wrap_pyfunction!(rebel_exact_cuts, m)?)?;
+    m.add_function(wrap_pyfunction!(pbs_values, m)?)?;
+    m.add("PBS_PUBLIC_SIZE", briscola::nn::pbs::PUBLIC_SIZE)?;
+    m.add("PBS_CUT_HANDS", briscola::nn::pbs::CUT_HANDS)?;
     Ok(())
 }
 
@@ -165,6 +170,14 @@ fn games_dict<'py>(py: Python<'py>, games: &[briscola::utils::az_games::GameSumm
     g.set_item("points1", PyArray1::from_vec(py, games.iter().map(|x| x.points[1] as i64).collect()))?;
     g.set_item("full_searches", PyArray1::from_vec(py, games.iter().map(|x| x.full_searches as i64).collect()))?;
     g.set_item("simulations", PyArray1::from_vec(py, games.iter().map(|x| x.simulations as i64).collect()))?;
+    // cards played in order (canonical ids, trump = suit 0) and who played them: [n, 40]
+    let n = games.len();
+    let full = |v: &Vec<u8>| v.len() == N_CARDS;
+    if games.iter().all(|x| full(&x.plays) && full(&x.seats)) {
+        g.set_item("plays", PyArray1::from_vec(py, games.iter().flat_map(|x| x.plays.clone()).collect()).reshape([n, N_CARDS])?)?;
+        g.set_item("seats", PyArray1::from_vec(py, games.iter().flat_map(|x| x.seats.clone()).collect()).reshape([n, N_CARDS])?)?;
+    }
+    g.set_item("face_up", PyArray1::from_vec(py, games.iter().map(|x| x.face_up).collect()))?;
     Ok(g)
 }
 
@@ -537,4 +550,74 @@ fn permute_suits<'py>(
         .transpose()?;
 
     Ok((obs, legal, cards, policy))
+}
+
+fn examples_dict<'py>(py: Python<'py>, e: briscola::utils::rebel_games::Examples) -> PyResult<Bound<'py, PyDict>> {
+    use briscola::nn::pbs::{CUT_HANDS, PUBLIC_SIZE};
+    let n = e.len();
+    let d = PyDict::new(py);
+    let shaped = |v: Vec<f32>, shape: &[usize]| numpy::ndarray::ArrayD::from_shape_vec(shape.to_vec(), v).expect("shape");
+    d.set_item("public", shaped(e.public, &[n, PUBLIC_SIZE]).into_pyarray(py))?;
+    d.set_item("ranges", shaped(e.ranges, &[n, 2, CUT_HANDS]).into_pyarray(py))?;
+    d.set_item("targets", shaped(e.targets, &[n, 4, CUT_HANDS]).into_pyarray(py))?;
+    let mask = numpy::ndarray::ArrayD::from_shape_vec(vec![n, 2, CUT_HANDS], e.mask).expect("shape");
+    d.set_item("mask", mask.into_pyarray(py))?;
+    d.set_item("trick", Array1::from(e.trick).into_pyarray(py))?;
+    d.set_item("game", Array1::from(e.game).into_pyarray(py))?;
+    Ok(d)
+}
+
+/// ReBeL self-play with the PBS value network `model`: `games` games on all cores (network
+/// on one thread per game). Returns `(examples, stats)`: examples are the value network's
+/// training data (public [n, PUBLIC_SIZE], ranges [n, 2, 820], targets [n, 4, 820]: result
+/// and margin of the next leader's hands then the other's, mask [n, 2, 820], trick [n], game
+/// [n]); stats: searches. `end_deck`: search to the end of the game once at most this many
+/// cards are left to draw (`None`: always stop at the network after one trick).
+#[pyfunction]
+#[pyo3(signature = (model, games, iterations=100, margin_weight=0.05, explore=0.25, mix=0.01, seed=0, end_deck=Some(briscola::agents::algorithms::cfr::END_DECK)))]
+fn rebel_self_play<'py>(
+    py: Python<'py>,
+    model: &str,
+    games: usize,
+    iterations: usize,
+    margin_weight: f32,
+    explore: f64,
+    mix: f32,
+    seed: u64,
+    end_deck: Option<usize>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    use briscola::agents::algorithms::cfr::Utility;
+    use briscola::utils::rebel_games::{RebelConfig, self_play};
+    let net = briscola::nn::pbs::PbsNet::load(model, 1).map_err(PyValueError::new_err)?;
+    let cfg = RebelConfig { iterations: iterations.max(1), utility: Utility::win_first(margin_weight), explore, mix, end_deck };
+    let (e, searches) = py.detach(|| self_play(&net, games, &cfg, seed));
+    let stats = PyDict::new(py);
+    stats.set_item("searches", searches)?;
+    (examples_dict(py, e)?, stats).into_pyobject(py)
+}
+
+/// `n` fixed cuts before the last draw with exact targets (same layout as `rebel_self_play`).
+#[pyfunction]
+#[pyo3(signature = (n, seed=0))]
+fn rebel_exact_cuts<'py>(py: Python<'py>, n: usize, seed: u64) -> PyResult<Bound<'py, PyDict>> {
+    let e = py.detach(|| briscola::utils::rebel_games::exact_last_cuts(n, seed));
+    examples_dict(py, e)
+}
+
+/// Runs the exported PBS value network from Rust (to check it against PyTorch).
+#[pyfunction]
+fn pbs_values<'py>(
+    py: Python<'py>,
+    model: &str,
+    public: PyReadonlyArray2<'py, f32>,
+    ranges: PyReadonlyArray2<'py, f32>,
+    hands: PyReadonlyArray1<'py, i64>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let net = briscola::nn::pbs::PbsNet::load(model, 1).map_err(PyValueError::new_err)?;
+    let n = public.as_array().nrows();
+    let v = net
+        .values(public.as_slice()?, ranges.as_slice()?, hands.as_slice()?)
+        .map_err(PyValueError::new_err)?;
+    let h = hands.len()?;
+    Ok(Array2::from_shape_vec((n, 4 * h), v).map_err(|e| PyValueError::new_err(e.to_string()))?.into_pyarray(py))
 }

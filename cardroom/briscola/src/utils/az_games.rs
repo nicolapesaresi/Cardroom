@@ -135,6 +135,11 @@ pub struct GameSummary {
     pub points: [i32; 2],
     pub full_searches: u32,
     pub simulations: u64,
+    /// The cards played, in order (canonical ids: trump = suit 0), and who played each.
+    pub plays: Vec<u8>,
+    pub seats: Vec<u8>,
+    /// The face-up trump card (canonical id).
+    pub face_up: u8,
 }
 
 struct Pending {
@@ -296,6 +301,9 @@ fn finish(slot: Slot, out: &mut Samples, games: &mut Vec<GameSummary>) {
         points,
         full_searches: slot.full_searches,
         simulations: slot.simulations,
+        plays: slot.env.played_cards_history.iter().map(|c| canonical_id(c, slot.env.dealer.briscola)).collect(),
+        seats: slot.env.turn_history.iter().map(|&s| s as u8).collect(),
+        face_up: canonical_id(&slot.env.dealer.briscola_spy, slot.env.dealer.briscola),
     });
 }
 

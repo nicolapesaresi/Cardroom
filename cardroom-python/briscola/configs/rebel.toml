@@ -1,0 +1,42 @@
+# ReBeL: CFR over public belief states with a value network at the cut (todo.md, ReBeL plan).
+# Override any key: --set selfplay.margin_weight=0.5
+# Rule: real training stages run margin_weight 0.05 and 0.5 side by side.
+
+[run]
+seed = 0
+device = "auto"          # training; self-play runs on the CPU (Rust)
+max_hours = 12.0         # stop after this many hours (checked between generations)
+
+[model]
+width = 256
+blocks = 2
+
+[selfplay]
+games = 500              # per generation (~9.5k examples)
+iterations = 100         # CFR iterations per search (step 2: values settle by ~100)
+margin_weight = 0.05     # utility = result + margin_weight · margin / 120
+explore = 0.25           # P(one random player plays a uniformly random card) per search
+mix = 0.01               # beliefs follow the strategy mixed with this much uniform play
+end_deck = 2             # search to the end once ≤ this many cards are left to draw (trick 17 on); -1: never
+
+[train]
+window = 8               # generations trained on
+reuse = 32              # steps per generation = reuse · new examples / batch (training is cheap next to self-play)
+batch = 256
+lr = 3e-4
+weight_decay = 1e-5
+grad_clip = 1.0
+margin_loss = 1.0        # weight of the margin error next to the result error
+augment = true
+max_generations = 200
+
+[eval]
+every = 5                # generations between matches (~20 min each)
+rounds = 100             # paired deals per opponent
+iterations = 100         # CFR iterations of the agent in matches
+opponents = ["bot", "ismcts:30000", "az:models/briscola/az_mlp_s_mw05.onnx:800:mw=0.5:belief=models/briscola/belief_B_mw05_tf.onnx:keyed"]
+names = ["bot", "i30k", "az_keyed_B"]
+select = "i30k"          # best checkpoint and patience follow the score vs this
+patience = 6             # evaluations without a new best
+exact_cuts = 500         # fixed cuts before the last draw with exact values
+seed = 12345
