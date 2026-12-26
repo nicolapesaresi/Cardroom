@@ -42,6 +42,21 @@ fn environment() -> Result<&'static Environment, String> {
     .map_err(Clone::clone)
 }
 
+/// A CPU session for `model` (the file's bytes) running on `threads` threads.
+pub(super) fn new_session(model: &[u8], threads: usize) -> Result<Session, String> {
+    let err = |e: ort::Error| e.to_string();
+    Session::builder(environment()?)
+        .map_err(err)?
+        .with_optimization_level(GraphOptimizationLevel::All)
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(threads)
+        .map_err(|e| e.to_string())?
+        .with_inter_threads(1)
+        .map_err(|e| e.to_string())?
+        .commit_from_memory(model)
+        .map_err(err)
+}
+
 pub struct OnnxEvaluator {
     model: Vec<u8>,
     pool: Mutex<Vec<Session>>,
@@ -97,17 +112,7 @@ impl OnnxEvaluator {
     }
 
     fn new_session(&self) -> Result<Session, String> {
-        let err = |e: ort::Error| e.to_string();
-        Session::builder(environment()?)
-            .map_err(err)?
-            .with_optimization_level(GraphOptimizationLevel::All)
-            .map_err(|e| e.to_string())?
-            .with_intra_threads(1)
-            .map_err(|e| e.to_string())?
-            .with_inter_threads(1)
-            .map_err(|e| e.to_string())?
-            .commit_from_memory(&self.model)
-            .map_err(err)
+        new_session(&self.model, 1)
     }
 
     fn run(&self, session: &mut Session, obs: &[f32]) -> Result<Vec<Eval>, String> {

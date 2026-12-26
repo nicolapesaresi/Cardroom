@@ -31,3 +31,7 @@ required-features = ["onnx"]
 [[example]]
 name = "az_throughput"
 required-features = ["onnx", "parallel"]
+
+[[example]]
+name = "rebel_throughput"
+required-features = ["onnx", "parallel"]

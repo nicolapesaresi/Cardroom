@@ -5,6 +5,7 @@
 
 #[cfg(feature = "onnx")]
 pub mod onnx;
+pub mod pbs;
 
 use crate::env::encoding::{N_CARDS, OBS_SIZE};
 

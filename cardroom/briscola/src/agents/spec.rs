@@ -9,7 +9,8 @@ use crate::agents::human::HumanAgent;
 
 pub const AVAILABLE: &str = "human, bot, random, mcts[:<budget>][:c=X][:t=N], \
 ismcts[:<budget>][:c=X][:mw=Y][:t=N][:belief=<model.onnx>][:be=E][:keyed], ismcts-bot[...same as ismcts], \
-net:<model.onnx>, az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:keyed]";
+net:<model.onnx>, az:<model.onnx>[:<budget>][:c=X][:mw=Y][:pe=K][:belief=<model.onnx>][:be=E][:keyed], \
+rebel:<value_net.onnx>[:<iterations>][:mw=Y][:t=N][:end=D|off]";
 
 /// Search settings parsed from a CLI spec such as `ismcts:10000:c=0.5:mw=0.01:t=4`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -155,6 +156,10 @@ pub fn try_make_agent(name: &str) -> Result<Box<dyn BriscolaAgent>, String> {
             }
             Box::new(az_agent(path, &spec)?)
         }
+        "rebel" => {
+            let (path, opts) = rest.split_first().ok_or("rebel needs a value network: rebel:<model.onnx>[:options]")?;
+            Box::new(rebel_agent(path, opts)?)
+        }
         _ => return Err("unknown agent".into()),
     };
     Ok(agent)
@@ -189,6 +194,37 @@ fn az_agent(path: &str, spec: &SearchSpec) -> Result<super::az::AzAgent, String>
         a = a.with_belief(belief_model(path)?, spec.belief_eps.unwrap_or(DEFAULT_BELIEF_EPS));
     }
     Ok(a)
+}
+
+/// `rebel:<path>[:iterations][:mw=Y][:t=N][:end=D|off]`: ReBeL with a PBS value network;
+/// `t` = network threads (1 when many games run in parallel); `end` = search to the end of
+/// the game once at most D cards are left to draw (default `cfr::END_DECK`), `off` never.
+#[cfg(feature = "onnx")]
+fn rebel_agent(path: &str, opts: &[&str]) -> Result<super::rebel::RebelAgent, String> {
+    use super::rebel::RebelAgent;
+    let (mut iterations, mut mw, mut threads) = (RebelAgent::DEFAULT_ITERATIONS, 0.05f32, 1usize);
+    let mut end_deck = Some(crate::agents::algorithms::cfr::END_DECK);
+    let mut label = String::new();
+    for part in opts {
+        match part.split_once('=') {
+            None => iterations = part.parse().ok().filter(|&n| n > 0).ok_or(format!("bad iterations '{}'", part))?,
+            Some(("mw", v)) => mw = v.parse().map_err(|_| format!("bad mw '{}'", v))?,
+            Some(("t", v)) => threads = v.parse().ok().filter(|&n| n > 0).ok_or(format!("bad t '{}'", v))?,
+            Some(("end", "off")) => end_deck = None,
+            Some(("end", v)) => end_deck = Some(v.parse().map_err(|_| format!("bad end '{}'", v))?),
+            Some((k, _)) => return Err(format!("unknown setting '{}'", k)),
+        }
+        label.push(':');
+        label.push_str(part);
+    }
+    let net = crate::nn::pbs::PbsNet::load(path, threads)?;
+    let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or(path);
+    Ok(RebelAgent::new(format!("ReBeL({}){}", stem, label), std::sync::Arc::new(net), iterations, mw).with_end_deck(end_deck))
+}
+
+#[cfg(not(feature = "onnx"))]
+fn rebel_agent(_path: &str, _opts: &[&str]) -> Result<super::rebel::RebelAgent, String> {
+    Err("network agents need the briscola crate built with the `onnx` feature".into())
 }
 
 /// `belief=<path>`: an ONNX model with a `belief` output.
@@ -249,6 +285,9 @@ mod tests {
     #[case("net:/no/such/model.onnx")]
     #[case("az")]
     #[case("az:/no/such/model.onnx:200")]
+    #[case("rebel")]
+    #[case("rebel:/no/such/model.onnx")]
+    #[case("rebel:/no/such/model.onnx:end=x")]
     #[case("ismcts:300:pe=2")]
     #[case("mcts:300:belief=x.onnx")]
     #[case("ismcts:300:be=0.1")]

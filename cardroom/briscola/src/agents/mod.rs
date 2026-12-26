@@ -1,10 +1,10 @@
 //! Who plays the game: one file per agent, plus what agents are built from.
 //!
 //! - Agents (each implements [`BriscolaAgent`]): `human`, `random`, `bot`, `mcts`,
-//!   `ismcts`, `cheat` (evaluation only), `net`, `az`.
+//!   `ismcts`, `cheat` (evaluation only), `net`, `az`, `rebel`.
 //! - `spec`: builds agents from CLI names (`az:<model.onnx>:800:keyed`, ...).
 //! - `algorithms`: the searches behind the agents (MCTS, ISMCTS, AZ-ISMCTS, minimax,
-//!   budgets, opponent modelling).
+//!   budgets, opponent modelling) and the ReBeL building blocks (public belief states, CFR).
 //! - `belief`: beliefs about the opponent's hidden cards.
 
 use crate::env::env::BriscolaObs;
@@ -22,6 +22,7 @@ pub mod ismcts;
 pub mod mcts;
 pub mod net;
 pub mod random;
+pub mod rebel;
 
 /// `Send + Sync` so agents can be shared across rayon worker threads
 /// (parallel benchmarks and endgame evaluation).
