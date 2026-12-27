@@ -470,7 +470,7 @@ func _compact_hand(player_idx: int) -> void:
 
 func _hand_card_pos(player_idx: int, slot_idx: int, hand_size: int) -> Vector2:
 	var y = HAND_P0_Y if player_idx == 0 else HAND_P1_Y
-	var w = card_width if card_width > 0.0 else 96.0
+	var w = card_width if card_width > 0.0 else 78.0
 	var total_width = hand_size * w + (hand_size - 1) * HAND_CARDS_OFFSET
 	var x = HAND_CENTER - total_width / 2.0 + w / 2.0 + slot_idx * (w + HAND_CARDS_OFFSET)
 	return Vector2(x, y)
