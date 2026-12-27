@@ -6,6 +6,8 @@ from cardroom.briscola.agents.agent import Agent
 from cardroom.briscola.agents.random import RandomAgent
 from cardroom.briscola.agents.human import HumanAgent
 from cardroom.briscola.agents.bot import BotAgent
+from cardroom.briscola.agents.superbot import SuperbotAgent
+from cardroom.briscola.agents.optimus import OptimusAgent
 from cardroom.briscola.agents.donatello import DonatelloAgent
 
 def play_game(agents: list, render_mode: str | None = None) -> tuple[str, dict]:
@@ -31,6 +33,8 @@ def play_game(agents: list, render_mode: str | None = None) -> tuple[str, dict]:
         agent = agents[player_id]
         if isinstance(agent, DonatelloAgent): # ugly. should be the same call for all agents
             action = agent.select_action(env.get_observation(), env.clone_from_observation())
+        elif isinstance(agent, SuperbotAgent) or isinstance(agent, OptimusAgent):
+            action = agent.select_action(env.get_observation(), env.clone())
         else:
             action = agent.select_action(env.get_observation())
         env.step(action)
@@ -109,13 +113,15 @@ def play_flipped_games(base_agents: list, render_mode: str | None = None) -> tup
     flipped_env.players[0].name = names[1]
     flipped_env.players[1].name = names[0]
     flipped_agents = [base_agents[1], base_agents[0]]
-
+    
     for env, agents in zip([base_env, flipped_env], [base_agents, flipped_agents]):
         while not env.done:
             player_id = env.current_player_id
             agent = agents[player_id]
             if isinstance(agent, DonatelloAgent): # ugly. should be the same call for all agents
                 action = agent.select_action(env.get_observation(), env.clone_from_observation())
+            elif isinstance(agent, SuperbotAgent) or isinstance(agent, OptimusAgent):
+                action = agent.select_action(env.get_observation(), env.clone())
             else:
                 action = agent.select_action(env.get_observation())
             env.step(action)
