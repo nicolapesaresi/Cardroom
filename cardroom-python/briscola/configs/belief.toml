@@ -1,0 +1,32 @@
+# Belief models: P(card in opponent's hand), trained on self-play data with the true hand
+# (`briscola.train.belief_data`). Override any key: --set model.mode=net
+# A: --set model.mode=head  (belief head on a frozen AZ trunk)
+# B: --set model.mode=net   (separate network, belief loss only)
+# Paths are relative to the repo root.
+
+[run]
+seed = 0
+device = "auto"
+amp = "none"
+
+[data]
+dirs = ["runs/belief_data/mw005"]
+heldout_chunks = 2        # the last chunks of each dir: held-out games (never trained on)
+heldout_rows = 200000     # evaluated per check (random subset, fixed)
+
+[model]
+mode = "head"
+trunk = "runs/az_mlp_s_mw005/checkpoints/best.pt"   # head mode: AZ checkpoint (frozen)
+trunk_onnx = "models/briscola/az_mlp_s_mw005.onnx"     # head mode: checked to match the trunk
+preset = "mlp_s"          # net mode
+net = {}                  # net mode: overrides of the preset, e.g. --set model.net.width=128
+
+[train]
+lr = 1e-3
+weight_decay = 1e-5
+batch = 1024
+size_weight = 0.1         # soft penalty: (Σ p over unseen cards − hidden count)²
+augment = true            # random non-trump suit permutation, labels permuted too
+max_steps = 200000
+eval_every = 2000         # steps
+patience = 8              # evaluations without a better held-out BCE

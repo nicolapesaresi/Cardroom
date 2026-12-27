@@ -1,0 +1,15 @@
+[package]
+name = "cardroom-py"
+version = "0.1.0"
+edition = "2024"
+
+# Python bindings for all games, like `cardroom-gdext` for Godot: module `cardroom`,
+# one submodule per game (`cardroom.briscola`).
+[lib]
+name = "cardroom"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+briscola = { path = "../briscola", features = ["onnx"] }
+pyo3 = "0.30"
+numpy = "0.30"

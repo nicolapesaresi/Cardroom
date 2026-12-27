@@ -1,0 +1,13 @@
+[package]
+name = "cardroom-gdext"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# onnx: network agents (AlphaZero, DMC, ReBeL); ONNX Runtime is loaded at run time from
+# ORT_DYLIB_PATH (`make play` sets it)
+briscola = { path = "../briscola", features = ["onnx"] }
+godot = "0.5"

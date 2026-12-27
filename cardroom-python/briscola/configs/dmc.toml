@@ -1,0 +1,36 @@
+# DMC baseline. Override any key: --set model.preset=deepsets_s --set dmc.lr=1e-3
+
+[run]
+seed = 0
+device = "auto"          # auto: cuda > mps > cpu
+amp = "none"             # "bf16": autocast, ~1.3-1.6x faster card models on MPS
+
+[model]
+preset = "mlp_s"         # mlp_s/l, deepsets_s/l, transformer_s/l (models/__init__.py)
+
+[dmc]
+n_envs = 512             # self-play games in flight (one batched forward per step)
+epsilon = 0.01           # exploration: random legal card with this probability
+margin_weight = 0.05     # target = outcome + margin_weight * margin / 120; always also compare 0.5
+buffer = 500000          # decisions kept (f16 on device: ~2 GB)
+min_buffer = 50000
+batch = 1024
+decisions_per_update = 256   # replay ratio = batch / this = 4
+lr = 3e-5                 # higher rates overfit the replay buffer (runs/dmc_mlp_s_*)
+weight_decay = 1e-5
+grad_clip = 1.0
+aux_weight = 0.25        # value (W/D/L) + margin heads
+augment = true           # random non-trump suit permutation per sample
+max_decisions = 50000000
+log_every = 200000
+
+[eval]
+every = 2000000          # decisions between evaluations
+rounds = 200             # paired deals per opponent (400 games)
+opponents = ["random", "bot", "ismcts:1000"]
+select = "bot"           # best checkpoint and stop rule follow this score
+patience = 8             # stop after this many evaluations without a new best
+min_delta = 0.0
+seed = 12345             # same deals at every evaluation
+keep_all = true          # keep every evaluated checkpoint (for the ladder)
+at_start = true

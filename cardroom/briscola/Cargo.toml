@@ -1,0 +1,37 @@
+[package]
+name = "briscola"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rand = { workspace = true }
+strum = { workspace = true }
+indicatif = "0.17"
+rayon = { version = "1.12.0", optional = true }
+# network inference (training/evaluation; not in the Godot build)
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "load-dynamic"] }
+
+[features]
+default = ["parallel"]
+parallel = ["dep:rayon"]
+onnx = ["dep:ort"]
+
+[dev-dependencies]
+rstest = { workspace = true }
+
+
+[[example]]
+name = "net_latency"
+required-features = ["onnx"]
+
+[[example]]
+name = "move_latency"
+required-features = ["onnx"]
+
+[[example]]
+name = "az_throughput"
+required-features = ["onnx", "parallel"]
+
+[[example]]
+name = "rebel_throughput"
+required-features = ["onnx", "parallel"]
