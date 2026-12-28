@@ -29,6 +29,11 @@ CARDROOM_PYTHON_ROOT := ./cardroom-python
 python:
 	cd $(CARDROOM_PYTHON_ROOT) && uv sync --all-groups
 
+# install the git pre-commit hook (strips notebook outputs); the hook is shared by all worktrees,
+# so branches without a .pre-commit-config.yaml are skipped instead of failing
+hooks: python
+	$(CARDROOM_PYTHON_ROOT)/.venv/bin/pre-commit install --allow-missing-config
+
 # run the rust and python test suites
 test: python
 	cd $(CARDROOM_RUST_ROOT) && cargo test --release
