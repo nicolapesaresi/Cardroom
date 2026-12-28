@@ -8,7 +8,8 @@ Specs: az:<onnx>[:sims][:c=][:mw=][:pe=][:belief=<onnx>][:be=], net:<onnx>, rebe
 ismcts:N[:belief=<onnx>][:be=], cheat-hand:N / cheat-all:N
 (see the opponent's hand / the whole deal: references only), any agent spec.
 Paths are repo-relative. Results: runs/<name>/metrics.jsonl, results.md; every match's games
-(cards played) in games/, and the play analysis in analysis.md + figures/ (ladder_report.py).
+(deck and cards played; the Godot lab opens them) in games/, and the play analysis in
+analysis.md + figures/ (ladder_report.py).
 """
 import argparse
 import math
