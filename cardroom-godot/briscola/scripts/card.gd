@@ -33,6 +33,15 @@ var note := []:
 			_note_small.text = value[1]
 var note_above := true
 
+var _lifted := 0.0:  # 0..1, risen under the mouse
+	set(value):
+		_lifted = value
+		picture.position.y = -LIFT * size.y * value
+		queue_redraw()
+var _flying := 0.0:  # 0..1, off the table on its way somewhere
+	set(value):
+		_flying = value
+		queue_redraw()
 var _note := VBoxContainer.new()
 var _note_big := Label.new()
 var _note_small := Label.new()
@@ -68,11 +77,25 @@ func _ready() -> void:
 
 
 func _draw() -> void:
+	draw_shadow(self, Rect2(picture.position, size), rotation, maxf(_lifted, _flying))
 	if marked:
 		var box := StyleBoxFlat.new()
 		box.bg_color = BriscolaTable.GOLD
 		box.set_corner_radius_all(10)
 		draw_style_box(box, Rect2(Vector2.ZERO, size).grow(5.0))
+
+
+## Draws the shadow of a card at `rect` on `canvas`, itself turned by `angle`: the light always
+## comes from above. `height` over the table: 0 (lying on it) to 1.
+static func draw_shadow(canvas: CanvasItem, rect: Rect2, angle: float, height := 0.0, alpha := 0.35) -> void:
+	var unit := minf(rect.size.x, rect.size.y) / 100.0
+	var box := StyleBoxFlat.new()
+	box.set_corner_radius_all(roundi(6.0 * unit))
+	box.bg_color = Color.TRANSPARENT  # without a centre the shadow would be hollow too
+	box.shadow_color = Color(0, 0, 0, alpha * lerpf(1.0, 0.8, height))
+	box.shadow_size = roundi(lerpf(5.0, 14.0, height) * unit)
+	rect.position += (Vector2(1.0, 3.0) * lerpf(1.0, 4.0, height) * unit).rotated(-angle)
+	canvas.draw_style_box(box, rect)
 
 
 func resize_to(height: float) -> void:
@@ -82,10 +105,12 @@ func resize_to(height: float) -> void:
 	_note.position = Vector2(-10.0, -46.0 if note_above else size.y + 6.0)
 
 
-## Moves the card's centre to `center`, at once if `duration` is 0.
-func move_to(center: Vector2, degrees: float, duration: float, delay := 0.0) -> void:
+## Moves the card's centre to `center`, at once if `duration` is 0. `raised`: off the table on
+## the way, which its shadow shows; otherwise it just slides.
+func move_to(center: Vector2, degrees: float, duration: float, delay := 0.0, raised := false) -> void:
 	if _move:
 		_move.kill()
+	_flying = 0.0
 	if duration <= 0.0:
 		position = center - size / 2.0
 		rotation_degrees = degrees
@@ -93,6 +118,8 @@ func move_to(center: Vector2, degrees: float, duration: float, delay := 0.0) -> 
 	_move = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_move.tween_property(self, "position", center - size / 2.0, duration).set_delay(delay)
 	_move.tween_property(self, "rotation_degrees", degrees, duration).set_delay(delay)
+	if raised and not position.is_equal_approx(center - size / 2.0):
+		_move.tween_method(func(t: float): _flying = sin(PI * t), 0.0, 1.0, duration).set_delay(delay)
 
 
 func turn(up: bool, duration: float, delay := 0.0) -> void:
@@ -122,7 +149,7 @@ func _lift(up: bool) -> void:
 	if _hover:
 		_hover.kill()
 	_hover = create_tween()
-	_hover.tween_property(picture, "position:y", -LIFT * size.y if up else 0.0, 0.1)
+	_hover.tween_property(self, "_lifted", 1.0 if up else 0.0, 0.1)
 
 
 func _gui_input(event: InputEvent) -> void:

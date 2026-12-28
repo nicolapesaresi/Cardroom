@@ -7,6 +7,10 @@
 [ext_resource type="Script" path="res://briscola/scripts/eval_graph.gd" id="6_graph"]
 [ext_resource type="Script" path="res://briscola/scripts/eval_bar.gd" id="7_bar"]
 [ext_resource type="Texture2D" path="res://assets/ui/cog.svg" id="4_cog"]
+[ext_resource type="Shader" path="res://assets/ui/felt.gdshader" id="8_felt"]
+
+[sub_resource type="ShaderMaterial" id="felt"]
+shader = ExtResource("8_felt")
 
 [node name="Game" type="Control"]
 layout_mode = 3
@@ -27,6 +31,17 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2_table")
+
+[node name="Felt" type="ColorRect" parent="Table"]
+z_index = -10
+material = SubResource("felt")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 
 [node name="Corner" type="HBoxContainer" parent="Table"]
 z_index = 50

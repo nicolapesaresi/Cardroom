@@ -111,7 +111,7 @@ func animate_play(next: Dictionary) -> void:
 		var taken: int = _state["players"][winner]["taken_count"]
 		for i in 2:
 			var card: BriscolaCard = _cards[trick[i]["card"]["code"]]
-			card.move_to(_pile_spot(winner, taken + i), rad_to_deg(_pile_angle(winner, taken + i)), TAKE_TIME / speed)
+			card.move_to(_pile_spot(winner, taken + i), rad_to_deg(_pile_angle(winner, taken + i)), TAKE_TIME / speed, 0.0, true)
 			card.turn(false, TAKE_TIME / speed)
 		await _wait(TAKE_TIME)
 		if run != _run:
@@ -170,7 +170,7 @@ func _place(duration: float, gap := DEAL_GAP) -> void:
 		c.z_index = t.z
 		# the face-up trump is simply there, it is not dealt
 		var time := duration if t.dealt or c.face_up else 0.0
-		c.move_to(t.center, t.degrees, time, wait)
+		c.move_to(t.center, t.degrees, time, wait, t.z > 1)  # only a card being played is raised
 		c.turn(t.up, time, wait)
 		c.marked = code == _marked
 	_update_playable()
@@ -294,16 +294,19 @@ func _draw() -> void:
 	draw_string(font, under, "Briscola: %s" % str(_state["trump_card"]["suit"]).capitalize(), HORIZONTAL_ALIGNMENT_CENTER, width, 16)
 	var deck: int = _state["deck_size"]
 	for i in maxi(deck - 1, 0):  # the last card is the face-up trump
-		_draw_back(_deck_center() - Vector2(0, i * _card_height() * 0.0046), PI / 2.0)
+		_draw_back(_deck_center() - Vector2(0, i * _card_height() * 0.0046), PI / 2.0, 0.35 if i == 0 else 0.0)
 	if deck > 0:
 		draw_string(font, under + Vector2(0, 22), "%d cards left" % deck, HORIZONTAL_ALIGNMENT_CENTER, width, 14, Color(1, 1, 1, 0.7))
 	for seat in 2:
 		for i in _state["players"][seat]["taken_count"]:
-			_draw_back(_pile_spot(seat, i), _pile_angle(seat, i))
+			_draw_back(_pile_spot(seat, i), _pile_angle(seat, i), 0.35 if i == 0 else 0.12)
 
 
-func _draw_back(center: Vector2, angle: float) -> void:
+## `shadow`: how dark; faint within a pile, where shadows add up.
+func _draw_back(center: Vector2, angle: float, shadow: float) -> void:
 	var card := Vector2(_card_width(), _card_height())
 	draw_set_transform(center, angle)
+	if shadow > 0.0:
+		BriscolaCard.draw_shadow(self, Rect2(-card / 2.0, card), angle, 0.0, shadow)
 	draw_texture_rect(BriscolaCard.BACK, Rect2(-card / 2.0, card), false)
 	draw_set_transform(Vector2.ZERO)
