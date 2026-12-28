@@ -19,7 +19,9 @@ signal card_clicked(slot: int)
 
 var names := ["You", ""]
 var reveal := [true, false]  # whose hand is face up
-var show_points := true
+var show_points := false
+var show_remaining := false  # all the cards, the gone ones dimmed, with the mouse on the deck
+var show_last_trick := true  # with the mouse on the pile of who took it
 var speed := 1.0
 var player := 0  # whose cards can be clicked while `playable`
 var status := "":  # shown next to the name of whose turn it is
@@ -43,6 +45,14 @@ var _marked := ""  # outlined card (code): the one about to be played, in the la
 var _cards := {}  # code -> BriscolaCard, for the hands, the trick and the face-up trump
 var _labels: Array[Label] = [Label.new(), Label.new()]  # names, next to the hands
 var _points: Array[Label] = [Label.new(), Label.new()]  # next to the piles of taken cards
+var _deck_area := Control.new()  # where the mouse opens the overview
+var _overview := PanelContainer.new()
+var _tracker := CardTracker.new()
+var _pile_area := Control.new()  # where the mouse opens the last trick: the pile of who took it
+var _last_trick := PanelContainer.new()
+var _last_pictures: Array[TextureRect] = [TextureRect.new(), TextureRect.new()]  # as played
+var _last_names: Array[Label] = [Label.new(), Label.new()]  # who played them
+var _mouse := Vector2.ZERO  # from the events: without a window (smoke) there is no other
 var _run := 0  # animations of an older run stop when this changes
 
 
@@ -57,7 +67,49 @@ func _ready() -> void:
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.mouse_filter = MOUSE_FILTER_IGNORE
 		add_child(label)
+	for area in [_deck_area, _pile_area]:
+		add_child(area)
+		move_child(area, 0)  # the panels and cards over it get the mouse first
+	for panel in [_overview, _last_trick]:
+		panel.visible = false
+		panel.z_index = 45  # over the cards and the end panel, under the settings
+		panel.mouse_filter = MOUSE_FILTER_IGNORE
+		add_child(panel)
+	_tracker.mouse_filter = MOUSE_FILTER_IGNORE
+	_overview.add_child(_tracker)
+	var row := HBoxContainer.new()
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	_last_trick.add_child(row)
+	for i in 2:
+		var box := VBoxContainer.new()
+		box.mouse_filter = MOUSE_FILTER_IGNORE
+		row.add_child(box)
+		_last_pictures[i].mouse_filter = MOUSE_FILTER_IGNORE
+		_last_pictures[i].texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_last_pictures[i].expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		box.add_child(_last_pictures[i])
+		_last_names[i].horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_last_names[i].clip_text = true
+		_last_names[i].add_theme_font_size_override("font_size", 14)
+		box.add_child(_last_names[i])
 	resized.connect(func(): _place(0.0))
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_mouse = make_input_local(event).position
+
+
+func _process(_delta: float) -> void:
+	_overview.visible = show_remaining and not _state.is_empty() and _mouse_on(_deck_area)
+	_last_trick.visible = show_last_trick and _pile_area.visible and _mouse_on(_pile_area)
+
+
+## Whether the mouse is on `area`, or on a card lying there or flying past.
+func _mouse_on(area: Control) -> bool:
+	var under := get_viewport().gui_get_hovered_control()
+	return (under == area or under is BriscolaCard) and area.get_rect().has_point(_mouse)
 
 
 ## Shows `state` at once, whatever was there before.
@@ -99,6 +151,9 @@ func animate_play(next: Dictionary) -> void:
 	on_table["players"][seat]["hand"] = hand.filter(func(c): return c["code"] != played["code"])
 	_state = on_table
 	_place(PLAY_TIME)
+	# the overview knows of the card at once, and of who takes the trick
+	_tracker.show_state(on_table.merged({"played_cards_history": next["played_cards_history"],
+		"turn_history": next["turn_history"], "current_player_idx": next["current_player_idx"]}, true))
 	await _wait(PLAY_TIME)
 	if run != _run:
 		return
@@ -122,7 +177,7 @@ func animate_play(next: Dictionary) -> void:
 		await _wait(DEAL_TIME + DEAL_GAP)
 
 
-## Redraws after `reveal`, `names` or `show_points` changed.
+## Redraws after `reveal`, `names`, `show_points` or another `show_` changed.
 func refresh() -> void:
 	_place(DEAL_TIME)
 
@@ -175,6 +230,8 @@ func _place(duration: float, gap := DEAL_GAP) -> void:
 		c.marked = code == _marked
 	_update_playable()
 	_update_labels()
+	_update_overview()
+	_update_last_trick()
 	queue_redraw()
 
 
@@ -260,6 +317,47 @@ func _pile_angle(seat: int, i: int) -> float:
 ## A fixed "random" number in -1..1.
 func _scatter(seat: int, i: int, what: int) -> float:
 	return 2.0 * fposmod(sin(i * 12.9898 + seat * 78.233 + what * 37.719) * 43758.5453, 1.0) - 1.0
+
+
+## The overview opens beside the deck, between the two hands. Its place under the mouse stays
+## when the deck is used up.
+func _update_overview() -> void:
+	var top := _deck_center().y - _card_width() * 0.75
+	var bottom := _trump_center().y + _card_height() / 2.0 + 54.0  # with the lines under it
+	_deck_area.position = Vector2(_deck_center().x - _card_height() / 2.0, top)
+	_deck_area.size = Vector2(_card_height(), bottom - top)
+	var margins := _overview.get_theme_stylebox("panel").get_minimum_size()
+	var left := _deck_area.get_rect().end.x + 16.0
+	var gaps := Vector2(9, 3) * CardTracker.GAP
+	var room := Vector2(size.x - left - MARGIN, size.y - 2.0 * (MARGIN + _card_height()) - 16.0) - margins - gaps
+	var height := minf(room.y / 4.0, room.x / 10.0 / BriscolaCard.RATIO)
+	_tracker.custom_minimum_size = Vector2(height * BriscolaCard.RATIO * 10.0, height * 4.0) + gaps
+	_overview.reset_size()
+	_overview.position = Vector2(left, (size.y - _overview.size.y) / 2.0)
+	_tracker.show_opponent = reveal[1]
+	_tracker.show_state(_state)
+
+
+## The last trick opens level with the overview, towards the hand of who took it.
+func _update_last_trick() -> void:
+	var played: Array = _state["played_cards_history"]
+	var seats: PackedInt32Array = _state["turn_history"]
+	var first := played.size() - played.size() % 2 - 2
+	_pile_area.visible = first >= 0
+	if first < 0:
+		return
+	# the winner of a trick leads the next one
+	var winner: int = seats[first + 2] if first + 2 < seats.size() else _state["current_player_idx"]
+	var pile := Vector2(_card_height() * 0.9, _card_height() * 0.6)
+	_pile_area.position = Vector2(_deck_center().x - pile.x / 2.0, size.y - pile.y if winner == 0 else 0.0)
+	_pile_area.size = pile
+	for i in 2:
+		_last_pictures[i].texture = load(BriscolaCard.PICTURES % played[first + i]["code"])
+		_last_pictures[i].custom_minimum_size = Vector2(_card_width(), _card_height())
+		_last_names[i].text = names[seats[first + i]]
+	_last_trick.reset_size()
+	var edge := MARGIN + _card_height() + 8.0
+	_last_trick.position = Vector2(_overview.position.x, size.y - edge - _last_trick.size.y if winner == 0 else edge)
 
 
 # --- names, points, deck and taken cards ---

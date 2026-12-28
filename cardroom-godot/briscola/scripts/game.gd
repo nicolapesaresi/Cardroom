@@ -153,6 +153,8 @@ func _watching(game: Dictionary) -> bool:
 func _apply_settings() -> void:
 	table.speed = GameConfig.SPEEDS[GameConfig.speed]
 	table.show_points = GameConfig.show_points
+	table.show_remaining = GameConfig.show_remaining
+	table.show_last_trick = GameConfig.show_last_trick
 	table.refresh()
 
 

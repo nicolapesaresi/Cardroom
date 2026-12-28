@@ -27,7 +27,15 @@ func _ready() -> void:
 		GameConfig.opponent = v
 		_update_visible()), "Who plays the other seat. Donatello is the strongest.")
 	_row(grid, "Animations", _options(GameConfig.SPEEDS.keys(), GameConfig.speed, func(v): GameConfig.speed = v), "How fast cards move.")
-	_row(grid, "Show points", _check(GameConfig.show_points, func(v): GameConfig.show_points = v), "Off: count the points yourself, as at a real table.")
+
+	var assists := Label.new()
+	assists.text = "Assists"
+	assists.add_theme_font_size_override("font_size", 18)
+	box.add_child(assists)
+	grid = _grid(box)
+	_row(grid, "Points", _check(GameConfig.show_points, func(v): GameConfig.show_points = v), "Off: count the points yourself, as at a real table.")
+	_row(grid, "Cards remaining", _check(GameConfig.show_remaining, func(v): GameConfig.show_remaining = v, "Hover on the deck to view"), "All the cards, with those already played dimmed.")
+	_row(grid, "View last trick", _check(GameConfig.show_last_trick, func(v): GameConfig.show_last_trick = v, "Hover on the pile of who took it"), "The two cards of the last trick.")
 
 	_advanced = CheckButton.new()
 	_advanced.text = "Advanced"
@@ -128,8 +136,11 @@ func _options(items: Array, selected: String, apply: Callable) -> OptionButton:
 	return button
 
 
-func _check(on: bool, apply: Callable) -> CheckBox:
+## `hint`: small text next to the box.
+func _check(on: bool, apply: Callable, hint := "") -> CheckBox:
 	var check := CheckBox.new()
+	check.text = hint
+	check.add_theme_font_size_override("font_size", 13)
 	check.button_pressed = on
 	check.toggled.connect(func(v): _apply(apply, v))
 	return check

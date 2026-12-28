@@ -45,7 +45,9 @@ var path := "user://settings.cfg"
 var opponent := DONATELLO
 var bottom := ""  # who plays the bottom seat: "" for you, else an agent (a match to watch)
 var speed := "Normal"
-var show_points := true
+var show_points := false
+var show_remaining := false  # all the cards, the gone ones dimmed, with the mouse on the deck
+var show_last_trick := true  # with the mouse on the pile of who took it
 var analysis := true  # in the lab
 var ismcts := ISMCTS_DEFAULTS.duplicate()
 var az := AZ_DEFAULTS.duplicate()
@@ -69,6 +71,8 @@ func load_settings() -> void:
 	if speed not in SPEEDS:
 		speed = "Normal"
 	show_points = file.get_value("play", "show_points", show_points)
+	show_remaining = file.get_value("play", "show_remaining", show_remaining)
+	show_last_trick = file.get_value("play", "show_last_trick", show_last_trick)
 	analysis = file.get_value("lab", "analysis", analysis)
 	for key in ismcts:
 		ismcts[key] = file.get_value("ismcts", key, ismcts[key])
@@ -82,6 +86,8 @@ func save_settings() -> void:
 	file.set_value("play", "bottom", bottom)
 	file.set_value("play", "speed", speed)
 	file.set_value("play", "show_points", show_points)
+	file.set_value("play", "show_remaining", show_remaining)
+	file.set_value("play", "show_last_trick", show_last_trick)
 	file.set_value("lab", "analysis", analysis)
 	for key in ismcts:
 		file.set_value("ismcts", key, ismcts[key])

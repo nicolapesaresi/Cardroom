@@ -17,6 +17,8 @@ func _ready() -> void:
 	GameStore.dir = tmp
 	GameConfig.path = tmp.path_join("settings.cfg")
 	GameConfig.show_points = true
+	GameConfig.show_remaining = true
+	GameConfig.show_last_trick = true
 	GameConfig.analysis = false
 	GameConfig.bottom = ""
 	LadderStore.dir = tmp.path_join("runs")
@@ -38,6 +40,7 @@ func _play_all() -> void:
 	while _playing > 0:
 		await get_tree().process_frame
 	await _restart_midway()
+	await _card_overlays()
 	_check_bad_records()
 
 
@@ -106,6 +109,37 @@ func _restart_midway() -> void:
 		await get_tree().process_frame
 	await get_tree().create_timer(0.3).timeout
 	_check(count[0] == 1, "one game finished, not %d" % count[0])
+	game.queue_free()
+
+
+## The mouse on the deck opens the overview of the cards, and on the pile of who took it the
+## last trick, unless turned off.
+func _card_overlays() -> void:
+	var game := _open_game(GameConfig.BOT)
+	while game.env.plies() < 6 or not game.table.playable:
+		_click(game)
+		await get_tree().process_frame
+	var table: BriscolaTable = game.table
+	var state: Dictionary = game.env.get_state()
+	var last: int = state["played_cards_history"].size() / 2 * 2 - 2
+	var where := CardTracker.where_is_everything(state, false)
+	var taker: int = where[state["played_cards_history"][last]["code"]]["seat"]
+	var piles := [Vector2(table._deck_center().x, table.size.y - 20.0), Vector2(table._deck_center().x, 20.0)]
+	for on in [true, false]:
+		game.settings._apply(func(v): GameConfig.show_remaining = v; GameConfig.show_last_trick = v, on)
+		for spot in [table._deck_center(), table._trump_center(), table.size / 2.0] + piles:
+			var move := InputEventMouseMotion.new()
+			move.position = spot
+			move.global_position = spot
+			get_viewport().push_input(move, true)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			_check(table._overview.visible == (on and spot in [table._deck_center(), table._trump_center()]), "overview with the assist %s, mouse at %s" % [on, spot])
+			_check(table._last_trick.visible == (on and spot == piles[taker]), "last trick with the assist %s, mouse at %s" % [on, spot])
+	GameConfig.show_remaining = true
+	GameConfig.show_last_trick = true
+	var gone: Array = table._tracker._cards.values().filter(func(c): return c["where"] == "gone")
+	_check(gone.size() == game.env.plies() / 2 * 2, "the overview dims the cards taken")
 	game.queue_free()
 
 
