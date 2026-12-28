@@ -5,9 +5,6 @@ extends Control
 
 signal clicked(code: String)
 
-const PICTURES := "res://assets/cards/bergamasche/%s.png"
-const BACK := preload("res://assets/cards/bergamasche/retro.png")
-const RATIO := 608.0 / 1096.0  # width / height of the pictures
 const LIFT := 0.12  # how far a playable card rises under the mouse (of its height)
 
 var code: String  # e.g. "ori_1"
@@ -56,7 +53,7 @@ func setup(card_code: String, up: bool, height: float) -> void:
 	code = card_code
 	face_up = up
 	resize_to(height)
-	_show_side()
+	show_side()
 
 
 func _ready() -> void:
@@ -73,7 +70,7 @@ func _ready() -> void:
 	add_child(_note)
 	mouse_entered.connect(func(): _hovered = true; _lift(playable))
 	mouse_exited.connect(func(): _hovered = false; _lift(false))
-	_show_side()
+	show_side()
 
 
 func _draw() -> void:
@@ -99,7 +96,7 @@ static func draw_shadow(canvas: CanvasItem, rect: Rect2, angle: float, height :=
 
 
 func resize_to(height: float) -> void:
-	size = Vector2(height * RATIO, height)
+	size = Vector2(height * CardStyle.ratio(), height)
 	pivot_offset = size / 2.0
 	_note.size = Vector2(size.x + 20.0, 40.0)
 	_note.position = Vector2(-10.0, -46.0 if note_above else size.y + 6.0)
@@ -130,17 +127,18 @@ func turn(up: bool, duration: float, delay := 0.0) -> void:
 		_flip.kill()
 		scale.x = 1.0
 	if duration <= 0.0:
-		_show_side()
+		show_side()
 		return
 	_flip = create_tween()
 	_flip.tween_property(self, "scale:x", 0.0, duration / 2.0).set_delay(delay)
-	_flip.tween_callback(_show_side)
+	_flip.tween_callback(show_side)
 	_flip.tween_property(self, "scale:x", 1.0, duration / 2.0)
 
 
-func _show_side() -> void:
+## Also after another card style was chosen.
+func show_side() -> void:
 	if picture:
-		picture.texture = load(PICTURES % code) if face_up else BACK
+		picture.texture = CardStyle.picture(code) if face_up else CardStyle.back()
 
 
 func _lift(up: bool) -> void:

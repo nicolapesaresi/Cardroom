@@ -17,16 +17,11 @@ var holder := 1
 
 var _cards := {}  # code -> {where: "hand" | "table" | "gone" | "out", seat, draw}
 var _trump := "ori"
-var _pictures := {}  # code -> Texture2D: kept here, or they are freed before being drawn
 
 
 func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	tooltip_text = "Outlined: in the hand below (blue), in the one above (red) or on the table (yellow).\nDimmed: gone; the line shows who took it."
-	for suit in SUITS:
-		for number in ORDER:
-			var code := "%s_%d" % [suit, number]
-			_pictures[code] = load(BriscolaCard.PICTURES % code)
 
 
 func show_state(state: Dictionary) -> void:
@@ -71,7 +66,8 @@ func _draw() -> void:
 	if _cards.is_empty():
 		return
 	var h := (size.y - 3 * GAP) / 4.0
-	var w := minf(h * BriscolaCard.RATIO, (size.x - 9 * GAP) / 10.0)
+	var w := minf(h * CardStyle.ratio(), (size.x - 9 * GAP) / 10.0)
+	h = w / CardStyle.ratio()
 	var step := (size.x - w) / 9.0
 	var suits := SUITS.duplicate()
 	suits.erase(_trump)
@@ -85,7 +81,7 @@ func _draw() -> void:
 			var gone: bool = card["where"] == "gone"
 			if card["where"] in ["hand", "table"]:
 				draw_rect(rect.grow(2.5), TABLE if card["where"] == "table" else COLORS[card["seat"]])
-			draw_texture_rect(_pictures[code], rect, false, Color(1, 1, 1, 0.22 if gone else 1.0))
+			draw_texture_rect(CardStyle.picture(code), rect, false, Color(1, 1, 1, 0.22 if gone else 1.0))
 			if gone:
 				draw_rect(Rect2(rect.position + Vector2(0, h - 4), Vector2(w, 4)), COLORS[card["seat"]])
 			var tag_text := ""

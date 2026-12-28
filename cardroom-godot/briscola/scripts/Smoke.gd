@@ -41,6 +41,7 @@ func _play_all() -> void:
 		await get_tree().process_frame
 	await _restart_midway()
 	await _card_overlays()
+	await _card_styles()
 	_check_bad_records()
 
 
@@ -109,6 +110,33 @@ func _restart_midway() -> void:
 		await get_tree().process_frame
 	await get_tree().create_timer(0.3).timeout
 	_check(count[0] == 1, "one game finished, not %d" % count[0])
+	game.queue_free()
+
+
+## Every style has all the cards, of one size, and choosing one changes those on the table.
+func _card_styles() -> void:
+	var game := _open_game(GameConfig.BOT)
+	while not game.table.playable:
+		await get_tree().process_frame
+	game.settings.show()
+	game.get_node("%CardsButton").pressed.emit()
+	_check(game.cards_panel.visible and not game.settings.visible, "one panel at a time")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	for row in game.cards_panel._rows.values():
+		_check(game.cards_panel.get_global_rect().encloses(row.get_child(0).get_global_rect()), "the previews fit in their panel")
+	_check(game.table.get_global_rect().encloses(game.cards_panel.get_global_rect()), "the cards panel fits on the table")
+	for style in CardStyle.STYLES:
+		game.cards_panel._rows[style].pressed.emit()
+		_check(CardStyle.current == style, "%s cards in use" % style)
+		for suit in CardTracker.SUITS:
+			for number in CardTracker.ORDER:
+				var code := "%s_%d" % [suit, number]
+				var picture := CardStyle.picture(code)
+				_check(picture != null and picture.get_size() == CardStyle.back().get_size(), "%s: picture of %s" % [style, code])
+		for card in game.table._cards.values():
+			_check(card.picture.texture == (CardStyle.picture(card.code) if card.face_up else CardStyle.back()), "%s: %s on the table" % [style, card.code])
+	GameConfig.cards = CardStyle.STYLES[0]
 	game.queue_free()
 
 

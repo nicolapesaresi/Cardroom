@@ -57,6 +57,7 @@ var _run := 0  # animations of an older run stop when this changes
 
 
 func _ready() -> void:
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS  # the backs of the deck and the piles
 	for label in _labels:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -179,6 +180,8 @@ func animate_play(next: Dictionary) -> void:
 
 ## Redraws after `reveal`, `names`, `show_points` or another `show_` changed.
 func refresh() -> void:
+	for card in _cards.values():
+		card.show_side()
 	_place(DEAL_TIME)
 
 
@@ -276,7 +279,7 @@ func _card_height() -> float:
 
 
 func _card_width() -> float:
-	return _card_height() * BriscolaCard.RATIO
+	return _card_height() * CardStyle.ratio()
 
 
 func _row_y(seat: int) -> float:
@@ -330,8 +333,8 @@ func _update_overview() -> void:
 	var left := _deck_area.get_rect().end.x + 16.0
 	var gaps := Vector2(9, 3) * CardTracker.GAP
 	var room := Vector2(size.x - left - MARGIN, size.y - 2.0 * (MARGIN + _card_height()) - 16.0) - margins - gaps
-	var height := minf(room.y / 4.0, room.x / 10.0 / BriscolaCard.RATIO)
-	_tracker.custom_minimum_size = Vector2(height * BriscolaCard.RATIO * 10.0, height * 4.0) + gaps
+	var height := minf(room.y / 4.0, room.x / 10.0 / CardStyle.ratio())
+	_tracker.custom_minimum_size = Vector2(height * CardStyle.ratio() * 10.0, height * 4.0) + gaps
 	_overview.reset_size()
 	_overview.position = Vector2(left, (size.y - _overview.size.y) / 2.0)
 	_tracker.show_opponent = reveal[1]
@@ -352,7 +355,7 @@ func _update_last_trick() -> void:
 	_pile_area.position = Vector2(_deck_center().x - pile.x / 2.0, size.y - pile.y if winner == 0 else 0.0)
 	_pile_area.size = pile
 	for i in 2:
-		_last_pictures[i].texture = load(BriscolaCard.PICTURES % played[first + i]["code"])
+		_last_pictures[i].texture = CardStyle.picture(played[first + i]["code"])
 		_last_pictures[i].custom_minimum_size = Vector2(_card_width(), _card_height())
 		_last_names[i].text = names[seats[first + i]]
 	_last_trick.reset_size()
@@ -389,7 +392,7 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	var width := _card_height() * 1.5
 	var under := _trump_center() + Vector2(-width / 2.0, _card_height() / 2.0 + 24.0)
-	draw_string(font, under, "Briscola: %s" % str(_state["trump_card"]["suit"]).capitalize(), HORIZONTAL_ALIGNMENT_CENTER, width, 16)
+	draw_string(font, under, "Briscola: %s" % CardStyle.suit_name(_state["trump_card"]["suit"]).capitalize(), HORIZONTAL_ALIGNMENT_CENTER, width, 16)
 	var deck: int = _state["deck_size"]
 	for i in maxi(deck - 1, 0):  # the last card is the face-up trump
 		_draw_back(_deck_center() - Vector2(0, i * _card_height() * 0.0046), PI / 2.0, 0.35 if i == 0 else 0.0)
@@ -406,5 +409,5 @@ func _draw_back(center: Vector2, angle: float, shadow: float) -> void:
 	draw_set_transform(center, angle)
 	if shadow > 0.0:
 		BriscolaCard.draw_shadow(self, Rect2(-card / 2.0, card), angle, 0.0, shadow)
-	draw_texture_rect(BriscolaCard.BACK, Rect2(-card / 2.0, card), false)
+	draw_texture_rect(CardStyle.back(), Rect2(-card / 2.0, card), false)
 	draw_set_transform(Vector2.ZERO)

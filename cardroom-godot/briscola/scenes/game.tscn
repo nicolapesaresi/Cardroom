@@ -7,6 +7,8 @@
 [ext_resource type="Script" path="res://briscola/scripts/eval_graph.gd" id="6_graph"]
 [ext_resource type="Script" path="res://briscola/scripts/eval_bar.gd" id="7_bar"]
 [ext_resource type="Texture2D" path="res://assets/ui/cog.svg" id="4_cog"]
+[ext_resource type="Texture2D" path="res://assets/ui/cards.svg" id="9_cards"]
+[ext_resource type="Script" path="res://briscola/scripts/cards_panel.gd" id="10_cards"]
 [ext_resource type="Shader" path="res://assets/ui/felt.gdshader" id="8_felt"]
 
 [sub_resource type="ShaderMaterial" id="felt"]
@@ -63,6 +65,16 @@ layout_mode = 2
 tooltip_text = "Step through the moves, see which cards are out, open saved games"
 focus_mode = 0
 text = "Lab"
+
+[node name="CardsButton" type="Button" parent="Table/Corner"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+tooltip_text = "Choose the cards"
+focus_mode = 0
+icon = ExtResource("9_cards")
+icon_alignment = 1
+expand_icon = true
 
 [node name="Cog" type="Button" parent="Table/Corner"]
 unique_name_in_owner = true
@@ -231,6 +243,19 @@ offset_top = 72.0
 offset_right = -16.0
 grow_horizontal = 0
 script = ExtResource("3_settings")
+
+[node name="CardsPanel" type="PanelContainer" parent="Table"]
+visible = false
+z_index = 60
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -16.0
+offset_top = 72.0
+offset_right = -16.0
+grow_horizontal = 0
+script = ExtResource("10_cards")
 
 [node name="Lab" type="PanelContainer" parent="."]
 visible = false

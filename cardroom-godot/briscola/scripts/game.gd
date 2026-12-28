@@ -61,6 +61,7 @@ var _seat := 0  # whose view the eval shows
 @onready var table: BriscolaTable = $Table
 @onready var lab: LabPanel = $Lab
 @onready var settings: PanelContainer = $Table/Settings
+@onready var cards_panel: PanelContainer = $Table/CardsPanel
 @onready var end_panel: PanelContainer = $Table/EndPanel
 
 
@@ -71,7 +72,13 @@ func _ready() -> void:
 	table.card_clicked.connect(_on_card)
 	_agents.map(add_child)
 	add_child(_analyzer)
-	%Cog.pressed.connect(func(): settings.visible = not settings.visible)
+	%Cog.pressed.connect(func():
+		cards_panel.hide()
+		settings.visible = not settings.visible)
+	%CardsButton.pressed.connect(func():
+		settings.hide()
+		cards_panel.visible = not cards_panel.visible)
+	cards_panel.changed.connect(_apply_settings)
 	%LabButton.pressed.connect(func(): open_lab(not lab.visible))
 	settings.changed.connect(_apply_settings)
 	settings.new_game_requested.connect(new_game)
@@ -155,7 +162,11 @@ func _apply_settings() -> void:
 	table.show_points = GameConfig.show_points
 	table.show_remaining = GameConfig.show_remaining
 	table.show_last_trick = GameConfig.show_last_trick
+	var other_cards := CardStyle.current != GameConfig.cards
+	CardStyle.current = GameConfig.cards
 	table.refresh()
+	if other_cards and lab.visible:
+		_refresh_lab()
 
 
 # --- the current game ---

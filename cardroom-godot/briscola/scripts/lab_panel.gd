@@ -446,13 +446,13 @@ func _explain() -> void:
 	if d["replies"]:
 		_heading("What %s would probably answer" % Words.subject(other))
 		for lead in d["replies"]:
-			var list: Array = d["replies"][lead].slice(0, 4).map(func(r): return "%s (%d%%)" % [code_name(r[0]), roundi(100.0 * r[1])])
-			_thinking.add_child(_wrapped("to %s:  %s" % [code_name(lead), ", ".join(list)]))
+			var list: Array = d["replies"][lead].slice(0, 4).map(func(r): return "%s (%d%%)" % [CardStyle.card_name(r[0]), roundi(100.0 * r[1])])
+			_thinking.add_child(_wrapped("to %s:  %s" % [CardStyle.card_name(lead), ", ".join(list)]))
 	var hands: Array = d["seats"][d["actor"]]["hands"]
 	if hands:
 		_heading("%s most likely hands" % Words.start(Words.owner(other)))
 		for hand in hands:
-			_thinking.add_child(_small("%s  (%.1f%%)" % [", ".join(hand["cards"].map(code_name)), 100.0 * hand["p"]], 1.0))
+			_thinking.add_child(_small("%s  (%.1f%%)" % [", ".join(hand["cards"].map(CardStyle.card_name)), 100.0 * hand["p"]], 1.0))
 		_thinking.add_child(_small("as far as %s could know" % Words.subject(who), 0.6))
 
 
@@ -472,7 +472,7 @@ func _options(d: Dictionary) -> void:
 		var lost := Judge.loss(d, card["code"])
 		var points := roundi(60.0 + card["margin"] / 2.0)
 		var chance := "%.1f%%" % card["result"] + ("  (−%.1f)" % lost if lost >= 0.05 else "")
-		var row := [code_name(card["code"]), chance, "%d – %d" % [points, 120 - points], "%d%%" % roundi(100.0 * card["frequency"])]
+		var row := [CardStyle.card_name(card["code"]), chance, "%d – %d" % [points, 120 - points], "%d%%" % roundi(100.0 * card["frequency"])]
 		for text in row:
 			var cell := _small(text, 1.0)
 			if card["code"] == played:
@@ -495,12 +495,6 @@ func _wrapped(text: String, alpha := 1.0) -> Label:
 	var label := _small(text, alpha)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return label
-
-
-## "A ori" for "ori_1".
-static func code_name(code: String) -> String:
-	var parts := code.split("_")
-	return "%s %s" % ["A" if parts[1] == "1" else parts[1], parts[0]]
 
 
 func _still_out(state: Dictionary) -> String:
@@ -540,7 +534,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 # --- move list ---
 
 static func card_name(card: Dictionary) -> String:
-	return code_name(card["code"])
+	return CardStyle.card_name(card["code"])
 
 
 func _list_moves(end: Dictionary) -> void:
