@@ -12,6 +12,15 @@ pub fn mix(probs: &[f32], k: usize, delta: f32) -> Vec<f32> {
     probs.iter().map(|p| (1.0 - delta) * p + delta / k as f32).collect()
 }
 
+/// Drops the cards played less often than `min` (mostly leftover CFR noise), never the most
+/// frequent one, and rescales the rest to 1: how the agent plays a hand's strategy.
+pub fn prune(probs: &mut [f32], min: f32) {
+    let top = probs.iter().copied().fold(0.0, f32::max);
+    probs.iter_mut().filter(|p| **p < min && **p < top).for_each(|p| *p = 0.0);
+    let z: f32 = probs.iter().sum();
+    probs.iter_mut().for_each(|p| *p /= z);
+}
+
 /// Weight of each card (canonical id) being played by player `p` under `probs`, excluding
 /// hands holding `blocked` (a card the other player just showed).
 pub fn card_weights(b: &Belief, p: usize, probs: &[f32], blocked: Option<usize>) -> Vec<(usize, f64)> {
