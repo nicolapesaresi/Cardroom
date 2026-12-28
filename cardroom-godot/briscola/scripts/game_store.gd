@@ -57,6 +57,8 @@ static func load_game(path: String) -> Dictionary:
 
 ## Paths of the saved games, newest first.
 static func list_games() -> Array:
+	if not DirAccess.dir_exists_absolute(folder()):
+		return []  # made by the first save
 	var files := Array(DirAccess.get_files_at(folder())).filter(func(f): return f.ends_with(".json"))
 	files.sort()
 	files.reverse()

@@ -23,6 +23,8 @@ static func repo() -> String:
 ## Runs with recorded games, newest first: [{name, date, matches}].
 static func runs() -> Array:
 	var out := []
+	if not DirAccess.dir_exists_absolute(folder()):
+		return out
 	for name in DirAccess.get_directories_at(folder()):
 		if not DirAccess.dir_exists_absolute(folder().path_join(name).path_join("games")):
 			continue

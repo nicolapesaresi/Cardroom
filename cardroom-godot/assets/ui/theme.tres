@@ -1,6 +1,8 @@
 [gd_resource type="Theme" format=3]
 
-[ext_resource type="Texture2D" path="res://assets/ui/unchecked.svg" id="1_unchecked"]
+; inline so the theme loads before the first asset import
+[sub_resource type="DPITexture" id="unchecked"]
+_source = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><rect x=\"1.75\" y=\"1.75\" width=\"12.5\" height=\"12.5\" rx=\"3\" fill=\"none\" stroke=\"#fff\" stroke-opacity=\".7\" stroke-width=\"1.5\"/></svg>"
 
 [sub_resource type="StyleBoxFlat" id="normal"]
 content_margin_left = 12.0
@@ -84,4 +86,4 @@ CheckBox/styles/hover = SubResource("none")
 CheckBox/styles/pressed = SubResource("none")
 CheckBox/styles/hover_pressed = SubResource("none")
 CheckBox/styles/disabled = SubResource("none")
-CheckBox/icons/unchecked = ExtResource("1_unchecked")
+CheckBox/icons/unchecked = SubResource("unchecked")
