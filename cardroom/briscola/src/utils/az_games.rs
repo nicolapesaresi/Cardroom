@@ -21,6 +21,7 @@ use crate::agents::algorithms::az::{AzParams, Search, SearchResult};
 use crate::agents::belief::BeliefModel;
 use crate::agents::BriscolaAgent;
 use crate::agents::cheat::CheatAgent;
+use crate::env::cards::BriscolaCard;
 use crate::env::dealer::BriscolaDealer;
 use crate::env::encoding::{N_CARDS, OBS_SIZE, action_for, canonical_id, encode, legal_mask};
 use crate::env::env::BriscolaEnv;
@@ -140,6 +141,9 @@ pub struct GameSummary {
     pub seats: Vec<u8>,
     /// The face-up trump card (canonical id).
     pub face_up: u8,
+    /// The shuffled deck (canonical ids), dealt from the end; the first card is `face_up`.
+    /// With `plays` and the first of `seats`, the whole game (`env::record`, seat draws).
+    pub deck: Vec<u8>,
 }
 
 struct Pending {
@@ -156,6 +160,7 @@ struct Slot {
     a_seat: usize,
     stream: rng::Stream,
     env: BriscolaEnv,
+    deck: Vec<u8>,
     /// The search of the AZ player to move, with its full-search flag.
     search: Option<(Search, bool)>,
     ply: usize,
@@ -170,6 +175,19 @@ struct Games<'a> {
     seed: u64,
 }
 
+/// The deck `env` was dealt from, before any card is played.
+fn dealt_deck(env: &BriscolaEnv) -> Vec<BriscolaCard> {
+    let hands = env.turn_order.iter().flat_map(|&p| &env.players[p].hand);
+    let mut dealt: Vec<BriscolaCard> = hands.copied().collect();
+    dealt.reverse();
+    env.dealer.deck.iter().copied().chain(dealt).collect()
+}
+
+/// The shuffled deck of deal `round` in a paired match played with `seed`.
+pub fn paired_deck(seed: u64, round: u32) -> Vec<BriscolaCard> {
+    rng::scoped(rng::derive(seed, &[u64::MAX, round as u64]), || BriscolaDealer::new().deck)
+}
+
 impl<'a> Games<'a> {
     fn player_of(&self, slot: &Slot, seat: usize) -> &Player<'a> {
         &self.players[usize::from(seat != slot.a_seat)]
@@ -179,14 +197,15 @@ impl<'a> Games<'a> {
         let mut stream = rng::stream(rng::derive(self.seed, &[game as u64]));
         let (env, a_seat) = if self.paired {
             // both games of a deal share the deck (seat 0 leads), player A's seat swapped
-            let deck = rng::scoped(rng::derive(self.seed, &[u64::MAX, (game / 2) as u64]), || BriscolaDealer::new().deck);
+            let deck = paired_deck(self.seed, game / 2);
             let mut env = BriscolaEnv::new();
             env.reset_with_deck(deck);
             (env, (game % 2) as usize)
         } else {
             rng::using(&mut stream, || (BriscolaEnv::new(), rng::random_range(0..2)))
         };
-        Slot { game, a_seat, stream, env, search: None, ply: 0, pending: vec![], full_searches: 0, simulations: 0 }
+        let deck = dealt_deck(&env).iter().map(|c| canonical_id(c, env.dealer.briscola)).collect();
+        Slot { game, a_seat, stream, env, deck, search: None, ply: 0, pending: vec![], full_searches: 0, simulations: 0 }
     }
 
     /// Advances `slot` until an AZ search needs the network (returns the observation and
@@ -304,6 +323,7 @@ fn finish(slot: Slot, out: &mut Samples, games: &mut Vec<GameSummary>) {
         plays: slot.env.played_cards_history.iter().map(|c| canonical_id(c, slot.env.dealer.briscola)).collect(),
         seats: slot.env.turn_history.iter().map(|&s| s as u8).collect(),
         face_up: canonical_id(&slot.env.dealer.briscola_spy, slot.env.dealer.briscola),
+        deck: slot.deck,
     });
 }
 
@@ -498,6 +518,29 @@ mod tests {
             // identical players swapped between seats replay the same game seat by seat
             assert_eq!(pair[0].points, pair[1].points, "deal {}", pair[0].game / 2);
             assert_ne!(pair[0].a_seat, pair[1].a_seat);
+        }
+    }
+
+    /// The recorded deck and plays give back every game, and a paired match's decks can also
+    /// be rebuilt from its seed (as the lab does for matches played before decks were kept).
+    #[test]
+    fn recorded_games_replay_exactly() {
+        use crate::env::record::{DrawRule, PlayRecord};
+        let random = RandomAgent::default();
+        let agent = Player::Agent(&random);
+        for paired in [true, false] {
+            let (_, games) = play_games([agent, agent], 20, paired, 4, 21);
+            for g in &games {
+                assert_eq!(g.deck[0], g.face_up);
+                let record = PlayRecord { deck: g.deck.clone(), starter: g.seats[0] as usize, plays: g.plays.clone(), draws: DrawRule::Seat };
+                let env = record.env_at(40).unwrap();
+                assert_eq!([env.players[0].points, env.players[1].points], g.points);
+                assert_eq!(env.turn_history.iter().map(|&s| s as u8).collect::<Vec<_>>(), g.seats);
+                if paired {
+                    let deck = paired_deck(21, g.game / 2);
+                    assert_eq!(deck.iter().map(|c| canonical_id(c, deck[0].suit)).collect::<Vec<_>>(), g.deck);
+                }
+            }
         }
     }
 

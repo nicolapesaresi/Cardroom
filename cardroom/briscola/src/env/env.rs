@@ -116,38 +116,29 @@ impl BriscolaEnv {
     }
 
     pub fn reset_with_deck(&mut self, deck: Vec<BriscolaCard>) {
+        self.reset_from(deck, 0);
+    }
+
+    pub fn reset(&mut self) {
+        let deck = BriscolaDealer::new().deck;
+        // draw first player
+        let starter = crate::rng::random_range(0..self.n_players);
+        self.reset_from(deck, starter);
+    }
+
+    /// A new game on `deck` (dealt from the end, trump cards already marked) led by `starter`.
+    pub fn reset_from(&mut self, deck: Vec<BriscolaCard>, starter: usize) {
         self.done = false;
         self.played_cards_history = vec![];
         self.turn_history = vec![];
+        self.cards_on_table = vec![];
         self.dealer = BriscolaDealer::from_deck(deck);
         self.result = BriscolaResult::InProgress;
         for player in &mut self.players {
             player.reset();
         }
-        self.current_player_id = 0;
-        self.set_turn_order(0);
-        for &id in &self.turn_order {
-            let player = &mut self.players[id];
-            for _ in 0..3 {
-                player.hand.push(self.dealer.deal());
-            }
-        }
-        self.turn_counter = 1;
-    }
-
-    pub fn reset(&mut self) {
-        self.done = false;
-        self.played_cards_history = vec![];
-        self.turn_history = vec![];
-        self.dealer = BriscolaDealer::new();
-        self.result = BriscolaResult::InProgress;
-
-        for player in &mut self.players {
-            player.reset();
-        }
-        // draw first player
-        self.current_player_id = crate::rng::random_range(0..self.n_players);
-        self.set_turn_order(self.current_player_id);
+        self.current_player_id = starter;
+        self.set_turn_order(starter);
         // deal first 3 cards
         for &id in &self.turn_order {
             let player = &mut self.players[id];
@@ -155,7 +146,6 @@ impl BriscolaEnv {
                 player.hand.push(self.dealer.deal());
             }
         }
-
         self.turn_counter = 1;
     }
 

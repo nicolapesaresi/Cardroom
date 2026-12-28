@@ -26,16 +26,15 @@ impl BriscolaDealer {
         }
         // shuffle and set briscola
         crate::rng::shuffle(&mut deck);
-        let briscola = deck[0].suit;
+        mark_trumps(&mut deck);
+        Self::from_deck(deck)
+    }
 
-        for card in &mut deck {
-            if card.suit == briscola {
-                card.set_briscola();
-                card.rank += 100;
-            }
-        }
-
-        Self { briscola_spy: deck[0], deck, briscola }
+    /// The deck with these cards (`BriscolaCard::id`) in order, trump cards marked.
+    pub fn deck_from_ids(ids: &[u8]) -> Vec<BriscolaCard> {
+        let mut deck: Vec<BriscolaCard> = ids.iter().map(|&id| super::record::card_from_raw(id)).collect();
+        mark_trumps(&mut deck);
+        deck
     }
 
     pub fn shuffle(&mut self) {
@@ -53,6 +52,15 @@ impl BriscolaDealer {
 
 }
 
+
+/// Marks the trump suit (the suit of the first card, the last one dealt).
+fn mark_trumps(deck: &mut [BriscolaCard]) {
+    let briscola = deck[0].suit;
+    for card in deck.iter_mut().filter(|c| c.suit == briscola) {
+        card.set_briscola();
+        card.rank += 100;
+    }
+}
 
 #[cfg(test)]
 mod tests {

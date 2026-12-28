@@ -532,6 +532,48 @@ impl<'a> Solver<'a> {
         }
     }
 
+    /// Passes the average strategy's values for `utility` up the tree, for
+    /// [`hand_value`](Self::hand_value) and [`card_value`](Self::card_value) (after `run`).
+    pub fn evaluate(&mut self, utility: Utility) {
+        self.up(Up::Evaluate, utility);
+    }
+
+    /// A decision of the root trick: the lead, or the reply to `lead` (canonical id).
+    fn decision(&self, lead: Option<usize>) -> &Node {
+        let root = &self.nodes[0];
+        lead.map_or(root, |c| &self.nodes[root.child + rank_below(root.pool, rank_below(self.layout.unplayed, c))])
+    }
+
+    /// Player `p`'s range at a decision of the root trick, over its hands there (the leader's
+    /// no longer hold the card led), and their size.
+    pub fn range(&self, lead: Option<usize>, p: usize) -> (&[f32], usize) {
+        let n = self.decision(lead);
+        (&self.reach[n.vec[p]..n.vec[p] + self.table.len(n.hand[p])], n.hand[p])
+    }
+
+    /// Weight of the other player's hands that can go with `p` holding `hand` (local cards).
+    fn mass_against(&self, lead: Option<usize>, p: usize, hand: u64) -> f32 {
+        let (range, k) = self.range(lead, 1 - p);
+        range.iter().zip(&self.table.masks[k]).filter(|(_, m)| **m & hand == 0).map(|(r, _)| r).sum()
+    }
+
+    /// Player `p`'s expected value at a decision of the root trick when it holds `hand`
+    /// (canonical ids), in the utility last passed to [`evaluate`](Self::evaluate).
+    pub fn hand_value(&self, lead: Option<usize>, p: usize, hand: u64) -> f32 {
+        let hand = self.layout.to_local(hand);
+        self.cfv[self.decision(lead).vec[p] + HandTable::index(hand)] / self.mass_against(lead, p, hand)
+    }
+
+    /// The same for the player to move if it plays `card` now and follows the average
+    /// strategy afterwards.
+    pub fn card_value(&self, lead: Option<usize>, hand: u64, card: usize) -> f32 {
+        let n = self.decision(lead);
+        let (p, hand, card) = (n.actor(), self.layout.to_local(hand), rank_below(self.layout.unplayed, card));
+        debug_assert!(hand >> card & 1 == 1, "the card is in hand");
+        let child = &self.nodes[n.child + rank_below(n.pool, card)];
+        self.cfv[child.vec[p] + HandTable::index(hand & !(1 << card))] / self.mass_against(lead, p, hand)
+    }
+
     fn root_per_hand(&self) -> [Vec<f32>; 2] {
         let (n, t) = (&self.nodes[0], self.table);
         std::array::from_fn(|p| {

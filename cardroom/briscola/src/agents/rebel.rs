@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use super::BriscolaAgent;
 use super::algorithms::cfr::{CutValue, END_DECK, Solver, TrickPolicy, Utility, horizon};
 use super::algorithms::pbs::{Belief, HandTable, PublicState};
-use super::algorithms::rebel::mix;
+use super::algorithms::rebel::{mix, prune};
 use crate::env::encoding::{N_CARDS, action_for, canonical_id};
 use crate::env::env::BriscolaObs;
 use crate::env::player::BriscolaAction;
@@ -162,9 +162,8 @@ impl BriscolaAgent for RebelAgent {
         let h = HandTable::index(state.to_local(hand));
         let strategy = if start == played.len() { &trick.policy.lead } else { trick.policy.reply(played[start] as usize) };
         let mut probs: Vec<f32> = strategy[h * k..(h + 1) * k].to_vec();
-        let top = probs.iter().copied().fold(0.0, f32::max);
-        probs.iter_mut().filter(|p| **p < self.prune && **p < top).for_each(|p| *p = 0.0);
-        let mut x = crate::rng::unit_f64() as f32 * probs.iter().sum::<f32>();
+        prune(&mut probs, self.prune);
+        let mut x = crate::rng::unit_f64() as f32;
         let i = probs.iter().position(|&p| {
             x -= p;
             p > 0.0 && x < 0.0
@@ -221,6 +220,45 @@ mod tests {
         // Only each chain's latest trick is kept: 6 chains (both seats in the self-play games).
         let kept = agent.tricks.lock().unwrap().len();
         assert!((1..=6).contains(&kept), "{kept} tricks kept");
+    }
+
+    /// The analyzer, told which seat the agent plays, has exactly the agent's strategies,
+    /// whatever the other player does.
+    #[test]
+    fn analysis_of_the_agents_seat_is_its_own_view() {
+        use crate::agents::analysis::Analyzer;
+        use crate::env::record::PlayRecord;
+        crate::rng::seed(8);
+        let random = RandomAgent::default();
+        for g in 0..3 {
+            let agent = RebelAgent::new("ReBeL".into(), Arc::new(Score), 20, 0.5);
+            let mut analyzer = Analyzer::new(Arc::new(Score), 20, 0.5);
+            analyzer.set_rebel_seat(Some(g % 2));
+            let mut record = PlayRecord::shuffled();
+            for ply in 0..40 {
+                let env = record.env_at(ply).unwrap();
+                let me = env.current_player_id;
+                let action = if me == g % 2 { agent.select_action(env.get_obs()) } else { random.select_action(env.get_obs()) };
+                let card = env.players[me].hand[action.idx()];
+                if me == g % 2 {
+                    let view = analyzer.trick(&record, ply / 2).unwrap();
+                    let d = if ply % 2 == 0 { &view.lead } else { &view.replies.iter().find(|r| r.0 == record.plays[ply - 1]).unwrap().1 };
+                    let trump = env.dealer.briscola;
+                    let id = |c: &crate::env::cards::BriscolaCard| canonical_id(c, trump);
+                    let mut key = vec![me as u8, id(&env.dealer.briscola_spy)];
+                    key.extend(env.played_cards_history[..ply - ply % 2].iter().map(id));
+                    let trick = agent.trick(&key, &deal_state(&env.get_obs()));
+                    let k = trick.belief.state.hand_size();
+                    let h = HandTable::index(trick.belief.state.to_local(env.players[me].hand.iter().fold(0, |m, c| m | 1 << id(c))));
+                    let s = if ply % 2 == 0 { &trick.policy.lead } else { trick.policy.reply(id(&env.played_cards_history[ply - 1]) as usize) };
+                    let mut own = s[h * k..(h + 1) * k].to_vec();
+                    prune(&mut own, agent.prune);
+                    let seen: Vec<f32> = d.cards.iter().map(|c| c.frequency).collect();
+                    assert_eq!(own, seen, "game {g}, play {ply}");
+                }
+                record.plays.push(card.id());
+            }
+        }
     }
 
     /// Many games in flight at once, interleaved trick by trick (as batched matches play

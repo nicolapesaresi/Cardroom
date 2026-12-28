@@ -170,8 +170,10 @@ fn games_dict<'py>(py: Python<'py>, games: &[briscola::utils::az_games::GameSumm
     g.set_item("points1", PyArray1::from_vec(py, games.iter().map(|x| x.points[1] as i64).collect()))?;
     g.set_item("full_searches", PyArray1::from_vec(py, games.iter().map(|x| x.full_searches as i64).collect()))?;
     g.set_item("simulations", PyArray1::from_vec(py, games.iter().map(|x| x.simulations as i64).collect()))?;
-    // cards played in order (canonical ids, trump = suit 0) and who played them: [n, 40]
     let n = games.len();
+    // the shuffled deck, dealt from the end (canonical ids, trump = suit 0): [n, 40]
+    g.set_item("deck", PyArray1::from_vec(py, games.iter().flat_map(|x| x.deck.clone()).collect()).reshape([n, N_CARDS])?)?;
+    // cards played in order (canonical ids) and who played them: [n, 40]
     let full = |v: &Vec<u8>| v.len() == N_CARDS;
     if games.iter().all(|x| full(&x.plays) && full(&x.seats)) {
         g.set_item("plays", PyArray1::from_vec(py, games.iter().flat_map(|x| x.plays.clone()).collect()).reshape([n, N_CARDS])?)?;

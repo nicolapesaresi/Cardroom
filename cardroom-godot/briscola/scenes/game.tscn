@@ -1,6 +1,284 @@
 [gd_scene format=3 uid="uid://bvsft01ds54al"]
 
-[ext_resource type="Script" uid="uid://4feftmwnvr2u" path="res://briscola/scripts/game.gd" id="2_sa1hc"]
+[ext_resource type="Script" uid="uid://4feftmwnvr2u" path="res://briscola/scripts/game.gd" id="1_game"]
+[ext_resource type="Script" path="res://briscola/scripts/table.gd" id="2_table"]
+[ext_resource type="Script" path="res://briscola/scripts/settings_panel.gd" id="3_settings"]
+[ext_resource type="Script" path="res://briscola/scripts/lab_panel.gd" id="5_lab"]
+[ext_resource type="Script" path="res://briscola/scripts/eval_graph.gd" id="6_graph"]
+[ext_resource type="Script" path="res://briscola/scripts/eval_bar.gd" id="7_bar"]
+[ext_resource type="Texture2D" path="res://assets/ui/cog.svg" id="4_cog"]
+[ext_resource type="Texture2D" path="res://assets/ui/cards.svg" id="9_cards"]
+[ext_resource type="Script" path="res://briscola/scripts/cards_panel.gd" id="10_cards"]
+[ext_resource type="Shader" path="res://assets/ui/felt.gdshader" id="8_felt"]
 
-[node name="Game" type="Node2D" unique_id=12442109]
-script = ExtResource("2_sa1hc")
+[sub_resource type="ShaderMaterial" id="felt"]
+shader = ExtResource("8_felt")
+
+[node name="Game" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_game")
+
+[node name="Table" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_table")
+
+[node name="Felt" type="ColorRect" parent="Table"]
+z_index = -10
+material = SubResource("felt")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Corner" type="HBoxContainer" parent="Table"]
+z_index = 50
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -140.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 60.0
+grow_horizontal = 0
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="LabButton" type="Button" parent="Table/Corner"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Step through the moves, see which cards are out, open saved games"
+focus_mode = 0
+text = "Lab"
+
+[node name="CardsButton" type="Button" parent="Table/Corner"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+tooltip_text = "Choose the cards"
+focus_mode = 0
+icon = ExtResource("9_cards")
+icon_alignment = 1
+expand_icon = true
+
+[node name="Cog" type="Button" parent="Table/Corner"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+tooltip_text = "Settings"
+focus_mode = 0
+icon = ExtResource("4_cog")
+icon_alignment = 1
+expand_icon = true
+
+[node name="Match" type="HBoxContainer" parent="Table"]
+unique_name_in_owner = true
+visible = false
+z_index = 50
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -140.0
+offset_top = 68.0
+offset_right = -16.0
+offset_bottom = 112.0
+grow_horizontal = 0
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="Pause" type="Button" parent="Table/Match"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(76, 0)
+layout_mode = 2
+tooltip_text = "Hold the match or let it go on (space)"
+focus_mode = 0
+text = "Pause"
+
+[node name="Step" type="Button" parent="Table/Match"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Play one card (right arrow)"
+focus_mode = 0
+text = "Step"
+
+[node name="Eval" type="VBoxContainer" parent="Table"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 6
+anchor_left = 1.0
+anchor_top = 0.5
+anchor_right = 1.0
+anchor_bottom = 0.5
+offset_left = -276.0
+offset_top = -115.0
+offset_right = -16.0
+offset_bottom = 115.0
+grow_horizontal = 0
+grow_vertical = 2
+theme_override_constants/separation = 6
+
+[node name="EvalText" type="Label" parent="Table/Eval"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+clip_text = true
+
+[node name="EvalMore" type="Label" parent="Table/Eval"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 3
+
+[node name="Graph" type="Control" parent="Table/Eval"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 120)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+script = ExtResource("6_graph")
+
+[node name="View" type="HBoxContainer" parent="Table/Eval"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Table/Eval/View"]
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Each player sees other cards, so each has its own idea of who is winning. This changes the win chance, the graph and the percentages on the small cards."
+theme_override_font_sizes/font_size = 14
+text = "As seen by"
+
+[node name="ViewYou" type="Button" parent="Table/Eval/View"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+clip_text = true
+theme_override_font_sizes/font_size = 14
+focus_mode = 0
+toggle_mode = true
+text = "You"
+
+[node name="ViewThem" type="Button" parent="Table/Eval/View"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+clip_text = true
+theme_override_font_sizes/font_size = 14
+focus_mode = 0
+toggle_mode = true
+text = "Donatello"
+
+[node name="EndPanel" type="PanelContainer" parent="Table"]
+visible = false
+z_index = 40
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Box" type="VBoxContainer" parent="Table/EndPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="EndTitle" type="Label" parent="Table/EndPanel/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 34
+horizontal_alignment = 1
+
+[node name="EndText" type="Label" parent="Table/EndPanel/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Buttons" type="HBoxContainer" parent="Table/EndPanel/Box"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="Rematch" type="Button" parent="Table/EndPanel/Box/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+text = "Rematch"
+
+[node name="Review" type="Button" parent="Table/EndPanel/Box/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+text = "Review in lab"
+
+[node name="Settings" type="PanelContainer" parent="Table"]
+visible = false
+z_index = 60
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -16.0
+offset_top = 72.0
+offset_right = -16.0
+grow_horizontal = 0
+script = ExtResource("3_settings")
+
+[node name="CardsPanel" type="PanelContainer" parent="Table"]
+visible = false
+z_index = 60
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -16.0
+offset_top = 72.0
+offset_right = -16.0
+grow_horizontal = 0
+script = ExtResource("10_cards")
+
+[node name="Lab" type="PanelContainer" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 11
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -400.0
+grow_horizontal = 0
+grow_vertical = 2
+script = ExtResource("5_lab")
+
+[node name="Bar" type="Control" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 11
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -416.0
+offset_right = -400.0
+grow_horizontal = 0
+grow_vertical = 2
+script = ExtResource("7_bar")

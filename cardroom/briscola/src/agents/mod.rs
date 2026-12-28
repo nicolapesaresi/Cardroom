@@ -14,6 +14,7 @@ pub mod algorithms;
 pub mod belief;
 pub mod spec;
 
+pub mod analysis;
 pub mod az;
 pub mod bot;
 pub mod cheat;

@@ -19,11 +19,20 @@ import: build
 # ONNX Runtime from ORT_DYLIB_PATH (the onnxruntime Python package's library, see ort-path)
 play: import
 	ORT_DYLIB_PATH="$${ORT_DYLIB_PATH:-$$($(MAKE) -s ort-path)}" godot --path $(CARDROOM_GODOT_ROOT)
+
+# play whole games headless through the real scene and check the saved files
+smoke: import
+	ORT_DYLIB_PATH="$${ORT_DYLIB_PATH:-$$($(MAKE) -s ort-path)}" godot --headless --path $(CARDROOM_GODOT_ROOT) res://briscola/scenes/smoke.tscn
 CARDROOM_PYTHON_ROOT := ./cardroom-python
 
 # build the Rust python bindings (module `cardroom`) and install the python env
 python:
 	cd $(CARDROOM_PYTHON_ROOT) && uv sync --all-groups
+
+# install the git pre-commit hook (strips notebook outputs); the hook is shared by all worktrees,
+# so branches without a .pre-commit-config.yaml are skipped instead of failing
+hooks: python
+	$(CARDROOM_PYTHON_ROOT)/.venv/bin/pre-commit install --allow-missing-config
 
 # run the rust and python test suites
 test: python
