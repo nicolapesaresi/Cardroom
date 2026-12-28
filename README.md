@@ -1,7 +1,19 @@
+<div align="center">
+
+<img src="cardroom-godot/icon.svg" alt="Cardroom icon" width="160">
+
 # Cardroom
 
-This project implements classic italian Card Games and AI agents to play against. The game env and agents are implemented in Rust, while the playing interface is made in Godot.
-Work in progress.
+**Classic Italian card games, and AI agents to play against.**
+
+[![Rust 1.94+](https://img.shields.io/badge/Rust-1.94%2B-B7410E?logo=rust&logoColor=white)](https://rustup.rs)
+[![Godot 4.6+](https://img.shields.io/badge/Godot-4.6%2B-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org/download)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](cardroom-python/pyproject.toml)
+
+
+</div>
+
+The game environment and agents are implemented in Rust, while the playing interface is made in Godot.
 
 ## Installation and setup
 
